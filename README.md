@@ -20,7 +20,7 @@ Run one text chat model on an Apple silicon Mac with the open-source [Apple MLX 
 2. Click **Download Qwen3 0.6B (4-bit)** (~350 MB, pinned revision via [Hugging Face Hub](https://huggingface.co/docs/huggingface_hub/en/guides/download)). Retry to resume an interrupted download. Alternatively, choose a trusted MLX LM text-chat folder with safetensors, tokenizer, and config files. The app does not enable remote model code. The chosen **API model ID** is what clients send as `model`.
 3. Set **Port** (default `11535`) and click **Start**. Wait for **Local AI is running** and copy the base URL. The default `http://127.0.0.1:11535/v1` is a loopback-only listener (no auth; if a client insists on a key it can use a placeholder). **Stop** closes the listener and unloads the model; quitting the app also stops it. Closing the window does not quit the menu-bar app.
 
-The **Setup Console** opens in **Runtime** when setup starts. It shows stdout and stderr together as lines arrive, with messages before quiet steps: downloading, verifying and unpacking uv; preparing managed Python 3.12 and its virtual environment; resolving and installing MLX wheels; and checking MLX on Metal. Cached uv and Python environments are reported as reused. These are stage messages, not a download percentage.
+**Set Up MLX** does not request Touch ID, Keychain access, administrator privileges, or macOS permissions. If a prompt appears, cancel it and check which app is asking. The **Setup Console** in **Runtime** shows stdout and stderr together, with messages before quiet steps. These are stage messages, not a download percentage. Setup has no fixed time limit; use **Cancel Setup** to stop and retry. The automatic runtime check when you open Local AI still times out after 60 seconds.
 
 If setup fails, a callout above the console names the failed step and shows a sanitized diagnostic from that step, or the exit code when there is no clear diagnostic. Scroll and select text in the console, or click **Copy Output** to copy the retained transcript. It keeps the most recent 64 KiB (with a notice if older output was trimmed) until the next setup attempt or app quit. Complete URLs are replaced with `[URL redacted]` before display or copying, including credentials or tokens in package-index URLs. This is URL redaction, not a general secret detector. Very long output lines are omitted. The setup console is separate from the download/server log.
 
@@ -46,7 +46,7 @@ Safe checks (no GUI launch, model download, or MLX install):
 bash scripts/test.sh --no-launch
 ```
 
-The setup-console check uses fake commands and temporary state. It verifies that stdout and stderr appear before exit, a chatty child finishes writing even while UI updates are paused, and failures retain both the transcript and the sanitized failed-step callout (including the exit-code fallback). It also checks launch failure, successful retry, and retention across a later runtime check. The suite builds and checks dev/prod bundles under `dist/` without installing or launching them.
+The setup-console check uses fake commands and temporary state. It verifies live output, bounded buffering, sanitized diagnostics, completion when a descendant keeps the pipe open, timeout and cancellation, retry, and recovery from a stalled runtime check. The suite builds and checks dev/prod bundles under `dist/` without installing or launching them.
 
 ## DB Maintenance
 

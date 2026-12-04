@@ -11,6 +11,10 @@ struct VerifyLocalAISetup {
     print("Local AI setup: failed-step exit-code fallback passed")
     try await testLaunchFailureAndSuccessfulRetryRetainResults()
     print("Local AI setup: launch failure, successful retry and retained output passed")
+    try await testInheritedPipeDoesNotBlockCompletion()
+    try await testSetupTimeoutAndCancellation()
+    try await testAutomaticCheckTimeoutUnblocksSetup()
+    print("Local AI setup: inherited output, closed stdin, hung process timeout, cancellation and check recovery passed")
   }
 
   private static func expect(_ condition: Bool, _ message: String = "unexpected result",
@@ -141,6 +145,80 @@ struct VerifyLocalAISetup {
     }
   }
 
+  private static func testInheritedPipeDoesNotBlockCompletion() async throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalAIStore(local: LocalAI(root: root))
+    store.runSetup {
+      fakeCommand(#"""
+        if read -r input; then exit 43; fi
+        /bin/sleep 6 &
+        printf 'final diagnostic without a newline' >&2
+        exit 19
+        """#)
+    }
+    let finished = await waitUntil(seconds: 3) { !store.busy }
+    expect(finished, "Direct child exit must complete setup while a descendant has stdout open")
+    expectEqual(store.setupFailure?.reason, "Setup exited with code 19.")
+    expect(store.setupConsole.text.contains("final diagnostic without a newline\n"))
+  }
+
+  private static func testSetupTimeoutAndCancellation() async throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalAIStore(local: LocalAI(root: root))
+    store.runSetup(timeout: .seconds(1)) {
+      fakeCommand(#"""
+        trap '' TERM
+        printf 'OKBRAINCC_SETUP_STAGE=metal\nChecking MLX on Metal…\n'
+        exec /bin/sleep 8
+        """#)
+    }
+    let timedOut = await waitUntil(seconds: 5) { !store.busy }
+    expect(timedOut, "A setup that ignores TERM must not leave the store busy")
+    expectEqual(store.setupFailure?.step, "Checking MLX on Metal")
+    expect(store.setupFailure?.reason.contains("time limit") == true)
+    expect(!store.runtimeReady)
+
+    store.runSetup {
+      fakeCommand(#"""
+        printf 'Waiting for packages\n'
+        /bin/sleep 2
+        printf 'Still downloading packages\n'
+        exec /bin/sleep 8
+        """#)
+    }
+    let running = await waitUntil(seconds: 5) { store.setupConsole.text.contains("Still downloading packages") }
+    expect(running && store.activity == .setup, "Setup with no injected deadline must keep reporting progress")
+    store.cancelSetup()
+    expect(store.setupCancelling)
+    let cancelled = await waitUntil(seconds: 4) { !store.busy }
+    expect(cancelled)
+    expect(!store.setupCancelling && !store.runtimeReady && store.setupFailure == nil)
+    expect(store.setupConsole.text.hasSuffix("MLX setup cancelled. You can run setup again.\n"))
+    store.runSetup { fakeCommand("exit 0") }
+    let retried = await waitUntil { !store.busy }
+    expect(retried && store.runtimeReady)
+  }
+
+  private static func testAutomaticCheckTimeoutUnblocksSetup() async throws {
+    guard LocalAI.supportsMLX else { return }
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalAIStore(local: LocalAI(root: root))
+    let python = root.appendingPathComponent("venv/bin/python")
+    try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/bash\nexec /bin/sleep 8\n".utf8).write(to: python)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: python.path)
+    store.check(timeout: .milliseconds(250))
+    expectEqual(store.activity, .checking)
+    let checked = await waitUntil(seconds: 4) { !store.busy }
+    expect(checked && !store.runtimeReady && store.message.contains("timed out"))
+    store.runSetup { fakeCommand("exit 0") }
+    let completed = await waitUntil { !store.busy }
+    expect(completed && store.runtimeReady)
+  }
+
   private static func makeTempRoot() throws -> URL {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("okbraincc-setup-test-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -161,8 +239,8 @@ struct VerifyLocalAISetup {
     return false
   }
 
-  private static func waitUntil(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(12)
+  private static func waitUntil(seconds: Int = 12, _ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(seconds)
     while ContinuousClock.now < deadline {
       if condition() { return true }
       try? await Task.sleep(for: .milliseconds(20))

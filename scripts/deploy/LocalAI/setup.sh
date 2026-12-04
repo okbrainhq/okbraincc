@@ -13,7 +13,7 @@ stage prepare 'Preparing the private runtime directory…'
 [[ "$(/usr/bin/uname -m)" == arm64 ]] || { echo 'MLX needs native Apple silicon.' >&2; exit 1; }
 mkdir -p "$root"
 export UV_CACHE_DIR="$root/cache/uv" UV_PYTHON_INSTALL_DIR="$root/python"
-export UV_NO_CONFIG=1 UV_NO_PROGRESS=1 NO_COLOR=1
+export UV_NO_CONFIG=1 UV_NO_PROGRESS=1 UV_KEYRING_PROVIDER=disabled NO_COLOR=1
 uv="$root/uv-0.11.14"
 child=''
 staging=''
@@ -26,7 +26,7 @@ if [[ ! -x "$uv" ]]; then
   stage downloadUV 'Downloading the pinned Astral uv executable (may take a few minutes)…'
   staging="$(mktemp -d "$root/.uv.XXXXXXXX")"
   archive="$staging/uv.tar.gz"
-  run /usr/bin/curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
+  run /usr/bin/curl --disable --fail --location --silent --show-error --proto '=https' --proto-redir '=https' \
     --connect-timeout 15 --max-time 300 --output "$archive" \
     https://github.com/astral-sh/uv/releases/download/0.11.14/uv-aarch64-apple-darwin.tar.gz
   stage verifyUV 'Verifying the uv download checksum…'
