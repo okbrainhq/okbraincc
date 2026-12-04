@@ -1,0 +1,151 @@
+import Darwin
+import SwiftUI
+
+@MainActor
+final class LocalAIStore: ObservableObject {
+  static let shared = LocalAIStore()
+  enum Activity { case checking, setup, download, starting, serving, stopping }
+  @Published var settings = LocalAISettings()
+  @Published private(set) var activity: Activity?
+  @Published private(set) var runtimeReady = false
+  @Published private(set) var message = "Set up the runtime, then choose a chat model."
+  @Published private(set) var logs = ""
+  private let local = LocalAI()
+  private var process: Process?
+  private var pendingOutput = Data()
+
+  private init() {
+    do {
+      settings = try local.load()
+      if settings.modelPath == nil, local.hasDownloadedModel { settings.modelPath = local.model.path }
+    } catch {
+      message = "Could not read Local AI settings: \(error.localizedDescription)"
+    }
+  }
+
+  var busy: Bool { activity != nil }
+  var canStop: Bool { activity == .starting || activity == .serving }
+
+  func check() {
+    guard LocalAI.supportsMLX, !busy, FileManager.default.isExecutableFile(atPath: local.python) else { return }
+    run(.checking, "Checking the private MLX runtime…") { try local.runtime(["check"]) }
+  }
+
+  func setup() { run(.setup, "Setting up MLX…") { try local.setup() } }
+
+  func download() {
+    guard runtimeReady else { return }
+    run(.download, "Downloading the starter model…") { try local.download() }
+  }
+
+  func setModel(_ url: URL) {
+    settings.modelPath = url.path
+    settings.modelID = LocalAISettings.defaultModel
+    if save() { message = "Selected \(url.lastPathComponent)." }
+  }
+
+  func start() {
+    guard !busy, runtimeReady, settings.modelPath != nil else { return }
+    guard settings.portNumber != nil else {
+      message = "Enter a port between 1 and 65535."
+      return
+    }
+    guard save() else { return }
+    run(.starting, "Starting Local AI and loading the model…") {
+      try local.serve(settings: settings)
+    }
+  }
+
+  func stop() {
+    guard let process, process.isRunning else { return }
+    activity = .stopping
+    message = "Stopping Local AI…"
+    process.terminate()
+  }
+
+  func stopForAppTermination() async {
+    guard let process, process.isRunning else { return }
+    stop()
+    for _ in 0..<30 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
+    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+  }
+
+  @discardableResult
+  func save() -> Bool {
+    do { try local.save(settings); return true }
+    catch { message = "Could not save Local AI settings: \(error.localizedDescription)"; return false }
+  }
+
+  private func run(_ kind: Activity, _ status: String, command: () throws -> LocalAI.Command) {
+    guard !busy else { return }
+    do {
+      let child = try command().process()
+      let output = Pipe()
+      let reader = output.fileHandleForReading
+      child.standardOutput = output
+      child.standardError = output
+      pendingOutput.removeAll()
+      logs = ""
+      process = child
+      activity = kind
+      message = status
+      // Drain the pipe on a single queue, then dispatch each chunk and finalization
+      // in order. EOF follows termination when the child closes its output.
+      try child.run()
+      try? output.fileHandleForWriting.close()
+      DispatchQueue.global(qos: .utility).async { [weak self] in
+        while let chunk = try? reader.read(upToCount: 4096), !chunk.isEmpty {
+          DispatchQueue.main.async { [weak self] in self?.consume(chunk, child: child) }
+        }
+        child.waitUntilExit()
+        try? reader.close()
+        DispatchQueue.main.async { [weak self] in self?.finished(child, kind: kind) }
+      }
+    } catch {
+      process = nil
+      activity = nil
+      message = error.localizedDescription
+    }
+  }
+
+  private func consume(_ data: Data, child: Process) {
+    guard process === child else { return }
+    pendingOutput.append(data)
+    while let newline = pendingOutput.firstIndex(of: 10) {
+      let line = String(decoding: pendingOutput[..<newline], as: UTF8.self)
+      pendingOutput.removeSubrange(...newline)
+      if line == LocalAI.readyLine, activity == .starting {
+        activity = .serving
+        message = "Local AI is running."
+      } else if line != LocalAI.readyLine {
+        appendLog(line + "\n")
+      }
+    }
+    if pendingOutput.count > 16_384 { pendingOutput.removeAll() }
+  }
+
+  private func appendLog(_ text: String) {
+    logs.append(text.replacingOccurrences(of: "\r", with: "\n"))
+    if logs.count > 12_000 { logs = String(logs.suffix(12_000)) }
+  }
+
+  private func finished(_ child: Process, kind: Activity) {
+    guard process === child else { return }
+    appendLog(String(decoding: pendingOutput, as: UTF8.self))
+    pendingOutput.removeAll()
+    let stopped = activity == .stopping
+    process = nil
+    activity = nil
+    let success = child.terminationStatus == 0
+    switch kind {
+    case .checking, .setup:
+      runtimeReady = success
+      message = success ? "MLX runtime is ready." : "MLX is not ready. Run Set Up MLX or check the log."
+    case .download:
+      if success { setModel(local.model) }
+      else { message = "Download failed. Check the log, then retry to resume." }
+    case .starting, .serving, .stopping:
+      message = stopped ? "Local AI stopped." : "Local AI exited. Check the log for details."
+    }
+  }
+}

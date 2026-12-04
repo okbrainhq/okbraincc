@@ -7,6 +7,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
   case backupProdbox
   case backupSandbox
   case dbMaintenance
+  case localAI
 
   var id: String {
     rawValue
@@ -26,6 +27,8 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
       "Backup: Sandbox"
     case .dbMaintenance:
       "DB Maintenance"
+    case .localAI:
+      "Local AI"
     }
   }
 
@@ -43,6 +46,8 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable {
       "shippingbox"
     case .dbMaintenance:
       "externaldrive.badge.xmark"
+    case .localAI:
+      "brain.head.profile"
     }
   }
 }

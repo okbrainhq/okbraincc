@@ -10,98 +10,37 @@ The **OKProxy Client** section can clone/update OKProxy, manage Node.js, and run
 
 Configure the server host, target host, client certificate, client key, CA certificate, and whether multipath is enabled. Turning off **Enable multipath** starts the client without the `--multipath` flag.
 
-## Local OpenAI API
+## Local AI
 
-OkBrainCC includes a **Local AI** section and a headless CLI for exposing configured local MLX model folders through a small OpenAI-compatible API.
+Run one text chat model on an Apple silicon Mac with the open-source [Apple MLX framework](https://github.com/ml-explore/mlx) and [MLX LM](https://github.com/ml-explore/mlx-lm). This is not Apple Intelligence. The starter is a [community MLX conversion of Qwen3 0.6B](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit), not an Apple model or endorsement.
 
-### API endpoints
+### GUI: set up, download, serve
 
-- `GET /health`
-- `GET /v1/models`
-- `POST /v1/chat/completions`
-- `POST /v1/embeddings`
+1. Open **Local AI → Set Up MLX**. The app downloads a checksum-verified [Astral uv release](https://github.com/astral-sh/uv/releases/tag/0.11.14), installs private Python 3.12 and MLX LM wheels, then checks that MLX can run on Metal. Use a native Apple silicon build on macOS 14 or later. No Homebrew, system Python, administrator access, or global package install is needed. Setup needs Internet access to GitHub and PyPI.
+2. Click **Download Qwen3 0.6B (4-bit)** (~350 MB, pinned revision via [Hugging Face Hub](https://huggingface.co/docs/huggingface_hub/en/guides/download)). Retry to resume an interrupted download. Alternatively, choose a trusted MLX LM text-chat folder with safetensors, tokenizer, and config files. The app does not enable remote model code. The chosen **API model ID** is what clients send as `model`.
+3. Set **Port** (default `11535`) and click **Start**. Wait for **Local AI is running** and copy the base URL. The default `http://127.0.0.1:11535/v1` is a loopback-only listener (no auth; if a client insists on a key it can use a placeholder). **Stop** closes the listener and unloads the model; quitting the app also stops it. Closing the window does not quit the menu-bar app.
 
-The implementation intentionally does **not** add Ollama-compatible `/api/*` endpoints.
+The API supports `GET /health`, `GET /v1/models`, and `POST /v1/chat/completions` (plain text messages, one choice, JSON or SSE streaming). It does not provide embeddings, tools, sampling controls, or Ollama endpoints. Only one generation runs at a time; a concurrent request gets `429`.
 
-### Headless CLI
+### Headless CLI and tests
 
-Build first:
-
-```bash
-swift build
-```
-
-Run the deterministic E2E runtime:
+The CLI uses the same setup, model files, and listener as the GUI. Runtime, caches, and settings live in `~/Library/Application Support/OkBrainCC/LocalAI` (dev: `OkBrainCC-dev/LocalAI`). A raw SwiftPM binary defaults to prod; use `OKBRAINCC_ENV=dev` for dev. Optionally set `OKBRAINCC_LOCAL_AI_HOME` to a dedicated test directory. CLI `serve` shares the saved model and port and always binds to `127.0.0.1`. Stop it with Ctrl-C.
 
 ```bash
-.build/debug/OkBrainCC local-ai e2e --runtime mock --port 11538
+swift build --disable-sandbox
+export OKBRAINCC_ENV=dev
+.build/debug/OkBrainCC local-ai setup
+.build/debug/OkBrainCC local-ai check
+.build/debug/OkBrainCC local-ai download
+.build/debug/OkBrainCC local-ai serve --port 11535
+# Optional overrides: --chat-path /path/to/mlx-model --chat-alias my-model
 ```
 
-Install Python MLX bridge dependencies for model-backed E2E testing:
+Safe checks (no GUI launch, model download, or MLX install):
 
 ```bash
-.build/debug/OkBrainCC local-ai install-python-mlx --venv .build/local-ai-venv
+bash scripts/test.sh --no-launch
 ```
-
-Download a tiny MLX chat model for E2E testing:
-
-```bash
-.build/debug/OkBrainCC local-ai download-tiny-model \
-  --python .build/local-ai-venv/bin/python \
-  --repo mlx-community/Qwen3-0.6B-4bit \
-  --local-dir .build/local-ai-models/qwen3-0.6b-4bit
-```
-
-Run model-backed E2E:
-
-```bash
-scripts/e2e-local-ai.sh
-```
-
-Or run it manually:
-
-```bash
-.build/debug/OkBrainCC local-ai e2e \
-  --runtime mlx-python \
-  --python .build/local-ai-venv/bin/python \
-  --port 11539 \
-  --chat-alias qwen3:0.6b \
-  --download-tiny-model \
-  --repo mlx-community/Qwen3-0.6B-4bit \
-  --local-dir .build/local-ai-models/qwen3-0.6b-4bit
-```
-
-Serve manually:
-
-```bash
-.build/debug/OkBrainCC local-ai serve \
-  --runtime mlx-python \
-  --python .build/local-ai-venv/bin/python \
-  --chat-alias qwen3:0.6b \
-  --chat-path .build/local-ai-models/qwen3-0.6b-4bit \
-  --embedding-path .build/local-ai-models/qwen3-0.6b-4bit
-```
-
-Then point OpenAI-compatible clients at:
-
-```text
-base_url = http://127.0.0.1:11535/v1
-api_key = okbraincc-local
-model = qwen3:0.6b
-```
-
-### GUI
-
-Open **Local AI** in the sidebar to configure:
-
-- Simple model list with an **Add Model** dialog
-- Add Model supports Chat/Embedding, model name, Local folder, or Hugging Face repo/URL download with progress
-- Collapsible hint section for model type guidance, download locations, and recommended MLX starting points
-- Chat panel with a model picker and transcript
-- Server status, base URL, runtime selection, and auth settings
-- Validation/test actions, idle unload controls, and runtime logs
-
-After changing model rows, restart the local server so `/v1/models` and API clients see the updated catalog.
 
 ## DB Maintenance
 
