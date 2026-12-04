@@ -81,6 +81,16 @@ else
   echo "No SwiftPM test target found; skipping swift test."
 fi
 
+section "Local AI setup console verification (fake commands)"
+swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
+  "$ROOT_DIR/Sources/OkBrainCC/Support/AppEnvironment.swift" \
+  "$ROOT_DIR/Sources/OkBrainCC/Services/LocalAI.swift" \
+  "$ROOT_DIR/Sources/OkBrainCC/Services/LocalAISetupStream.swift" \
+  "$ROOT_DIR/Sources/OkBrainCC/Stores/LocalAIStore.swift" \
+  "$ROOT_DIR/scripts/verify_local_ai_setup.swift" \
+  -o "$SCHEDULER_TEST_DIR/verify_local_ai_setup"
+"$SCHEDULER_TEST_DIR/verify_local_ai_setup"
+
 section "Local AI headless verification"
 /usr/bin/python3 "$ROOT_DIR/scripts/test-local-ai.py" "$(swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)/$APP_BASENAME"
 

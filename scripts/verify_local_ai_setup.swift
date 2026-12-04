@@ -1,0 +1,172 @@
+import Foundation
+
+// Run by scripts/test.sh using swiftc (works with Command Line Tools alone).
+@main
+@MainActor
+struct VerifyLocalAISetup {
+  static func main() async throws {
+    try await testOutputIsLiveAndFailureSurvivesChattyChild()
+    print("Local AI setup: live stdout/stderr, URL redaction, busy guard, chatty child and failed-step diagnostic passed")
+    try await testSilentFailureReportsCurrentStepAndExitCode()
+    print("Local AI setup: failed-step exit-code fallback passed")
+    try await testLaunchFailureAndSuccessfulRetryRetainResults()
+    print("Local AI setup: launch failure, successful retry and retained output passed")
+  }
+
+  private static func expect(_ condition: Bool, _ message: String = "unexpected result",
+                             file: StaticString = #file, line: UInt = #line) {
+    precondition(condition, message, file: file, line: line)
+  }
+
+  private static func expectEqual<T: Equatable>(_ actual: T, _ expected: T,
+                                                 file: StaticString = #file, line: UInt = #line) {
+    expect(actual == expected, "expected \(expected), got \(actual)", file: file, line: line)
+  }
+  private static func testOutputIsLiveAndFailureSurvivesChattyChild() async throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalAIStore(local: LocalAI(root: root))
+    let release = root.appendingPathComponent("release")
+    let wroteBurst = root.appendingPathComponent("wrote-burst")
+
+    store.runSetup {
+      fakeCommand(#"""
+        set -e
+        [[ "$OKBRAINCC_SETUP_CONSOLE" == 1 ]]
+        printf 'OKBRAINCC_SETUP_STAGE=python\n'
+        printf 'stdout: preparing Python\342'
+        printf '\200\246\n'
+        printf 'stderr: index https://test-user:' >&2
+        /bin/sleep 0.2
+        printf 'test-password@private.invalid/simple?token=test-token\r\n' >&2
+        for ((i=0; i<400; i++)); do
+          if [[ -f "$1" ]]; then break; fi
+          /bin/sleep 0.05
+        done
+        [[ -f "$1" ]] || exit 99
+        printf 'OKBRAINCC_SETUP_STAGE=packages\n'
+        /usr/bin/awk 'BEGIN {
+          for (i=0; i<65000; i++) printf "chatty %06d....................................................................................................................\n", i
+          printf "https://test-user:"
+          for (i=0; i<20000; i++) printf "x"
+          print "test-long-password@private.invalid"
+        }'
+        printf 'error: unable to fetch wheel from https://private.invalid/test-path-token' >&2
+        touch "$2"
+        exit 23
+        """#, arguments: [release.path, wroteBurst.path])
+    }
+
+    let live = await waitUntil {
+      store.setupConsole.text.contains("stdout: preparing Python…\n") &&
+        store.setupConsole.text.contains("stderr: index [URL redacted]\n")
+    }
+    expect(live, "Both streams should be visible before the fake child is released")
+    expectEqual(store.activity, .setup)
+    expect(!(store.setupConsole.text.contains("test-password")))
+    expect(!(store.setupConsole.text.contains("test-token")))
+    expect(!(store.setupConsole.text.contains("test-user")))
+    expect(!(store.setupConsole.text.contains("private.invalid")))
+    store.runSetup { preconditionFailure("Must not start a second setup while one is running") }
+
+    try Data().write(to: release)
+    expect(waitForFileWithoutUI(wroteBurst), "The child must write several MiB without any main actor progress")
+    let finished = await waitUntil { !store.busy }
+    expect(finished)
+    expect(!(store.runtimeReady))
+    expect(store.message.contains("Setup Console"))
+    expectEqual(store.setupFailure?.step, "Installing MLX LM and dependencies")
+    expectEqual(store.setupFailure?.reason, "error: unable to fetch wheel from [URL redacted]")
+    let output = store.setupConsole.text
+    expect(!(output.contains("OKBRAINCC_SETUP_STAGE=")))
+    expect(output.hasPrefix("[Earlier setup output was trimmed.]\n"))
+    expect(output.utf8.count <= LocalAISetupStream.byteLimit + 40)
+    expect(output.contains("[Overlong setup output line omitted.]\n"))
+    expect(!(output.contains("test-long-password")))
+    expect(!(output.contains("test-path-token")))
+    expect(output.hasSuffix("error: unable to fetch wheel from [URL redacted]\nMLX setup failed (exit code 23).\n"))
+  }
+
+  private static func testSilentFailureReportsCurrentStepAndExitCode() async throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalAIStore(local: LocalAI(root: root))
+    store.runSetup {
+      fakeCommand(#"""
+        printf 'OKBRAINCC_SETUP_STAGE=packages\nerror: recovered from a package mirror error\n'
+        printf 'OKBRAINCC_SETUP_STAGE=metal\nChecking MLX on Metal…\n'
+        exit 17
+        """#)
+    }
+    let finished = await waitUntil { !store.busy }
+    expect(finished)
+    expectEqual(store.setupFailure?.step, "Checking MLX on Metal")
+    expectEqual(store.setupFailure?.reason, "Setup exited with code 17.")
+    expect(store.setupConsole.text.contains("recovered from a package mirror error"))
+    expect(store.setupConsole.text.hasSuffix("MLX setup failed (exit code 17).\n"))
+  }
+
+  private static func testLaunchFailureAndSuccessfulRetryRetainResults() async throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = LocalAIStore(local: LocalAI(root: root))
+    store.runSetup {
+      LocalAI.Command(executable: root.appendingPathComponent("not-an-executable").path, arguments: [], environment: [:])
+    }
+    expect(!(store.busy))
+    expect(!(store.runtimeReady))
+    expectEqual(store.setupFailure?.step, "Starting setup")
+    expect(!(store.setupFailure?.reason.isEmpty ?? true))
+    expect(store.setupConsole.text.contains("Could not start MLX setup:"))
+
+    store.runSetup { fakeCommand(#"printf 'Metal check passed\n'"#) }
+    let completed = await waitUntil { !store.busy }
+    expect(completed)
+    expect(store.runtimeReady)
+    let completedOutput = store.setupConsole.text
+    expect(!(completedOutput.contains("Could not start")))
+    expect(completedOutput.hasSuffix("Metal check passed\nMLX setup complete. The runtime is ready.\n"))
+
+    // A later runtime check uses the separate, existing Local AI Log and does not clear setup output.
+    if LocalAI.supportsMLX {
+      let python = root.appendingPathComponent("venv/bin/python")
+      try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("#!/bin/bash\nprintf 'post-setup check\\n'\n".utf8).write(to: python)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: python.path)
+      store.check()
+      let checked = await waitUntil { !store.busy }
+      expect(checked)
+      expectEqual(store.logs, "post-setup check\n")
+      expectEqual(store.setupConsole.text, completedOutput)
+    }
+  }
+
+  private static func makeTempRoot() throws -> URL {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("okbraincc-setup-test-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    return root
+  }
+
+  private static func fakeCommand(_ script: String, arguments: [String] = []) -> LocalAI.Command {
+    LocalAI.Command(executable: "/bin/bash", arguments: ["-c", script, "fake-setup"] + arguments,
+                    environment: ["PATH": "/usr/bin:/bin"])
+  }
+
+  private static func waitForFileWithoutUI(_ file: URL) -> Bool {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while ContinuousClock.now < deadline {
+      if FileManager.default.fileExists(atPath: file.path) { return true }
+      Thread.sleep(forTimeInterval: 0.02)
+    }
+    return false
+  }
+
+  private static func waitUntil(_ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(12)
+    while ContinuousClock.now < deadline {
+      if condition() { return true }
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    return false
+  }
+}

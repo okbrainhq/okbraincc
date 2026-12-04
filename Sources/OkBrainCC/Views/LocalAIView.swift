@@ -15,12 +15,15 @@ struct LocalAIView: View {
             HStack {
               Button(store.runtimeReady ? "Reinstall MLX" : "Set Up MLX") { store.setup() }
                 .disabled(store.busy || !LocalAI.supportsMLX)
+              if store.activity == .setup { ProgressView("Setting up MLX…").controlSize(.small) }
               Link("MLX LM project", destination: Self.mlxPage)
             }
             Text(LocalAI.supportsMLX
                  ? "Setup downloads a private Python environment and MLX packages. No Homebrew or system Python required."
                  : "MLX requires OkBrainCC to run natively on an Apple silicon Mac.")
               .foregroundStyle(.secondary)
+            if let failure = store.setupFailure { SetupFailureCallout(failure: failure) }
+            SetupConsoleView(console: store.setupConsole)
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -66,7 +69,9 @@ struct LocalAIView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(store.busy || !store.runtimeReady || store.settings.modelPath == nil || store.settings.baseURL == nil)
               Button("Stop", action: store.stop).disabled(!store.canStop)
-              if store.busy && store.activity != .serving { ProgressView().controlSize(.small) }
+              if store.busy && store.activity != .serving && store.activity != .setup {
+                ProgressView().controlSize(.small)
+              }
               Text(store.message).foregroundStyle(.secondary)
             }
           }
@@ -100,5 +105,42 @@ struct LocalAIView: View {
     guard let value else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(value, forType: .string)
+  }
+}
+
+private struct SetupFailureCallout: View {
+  let failure: LocalAISetupFailure
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Label("MLX setup failed", systemImage: "exclamationmark.triangle.fill")
+        .font(.headline)
+        .foregroundStyle(.red)
+      Text("Step: \(failure.step)").font(.subheadline.bold())
+      Text(failure.reason).textSelection(.enabled)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(10)
+    .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+  }
+}
+
+private struct SetupConsoleView: View {
+  @ObservedObject var console: LocalAISetupConsole
+
+  var body: some View {
+    if !console.text.isEmpty {
+      HStack {
+        Text("Setup Console").font(.headline)
+        Spacer()
+        Button("Copy Output") {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(console.text, forType: .string)
+        }
+      }
+      TailTextScrollView(text: console.text, emptyText: "Waiting for setup output…")
+        .frame(height: 220)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+    }
   }
 }
