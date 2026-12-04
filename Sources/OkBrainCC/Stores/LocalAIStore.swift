@@ -16,8 +16,10 @@ final class LocalAIStore: ObservableObject {
   @Published private(set) var message = "Set up the runtime, then choose a chat model."
   @Published private(set) var logs = ""
   @Published private(set) var setupFailure: LocalAISetupFailure?
+  @Published private(set) var setupCancelling = false
   let setupConsole = LocalAISetupConsole()
   private let local: LocalAI
+  private var setupStream: LocalAISetupStream?
   private var process: Process?
   private var pendingOutput = Data()
   private var setupRefresh: Task<Void, Never>?
@@ -36,18 +38,20 @@ final class LocalAIStore: ObservableObject {
   var busy: Bool { activity != nil }
   var canStop: Bool { activity == .starting || activity == .serving }
 
-  func check() {
+  func check(timeout: Duration = .seconds(60)) {
     guard LocalAI.supportsMLX, !busy, FileManager.default.isExecutableFile(atPath: local.python) else { return }
-    run(.checking, "Checking the private MLX runtime…") { try local.runtime(["check"]) }
+    run(.checking, "Checking the private MLX runtime…", timeout: timeout) { try local.runtime(["check"]) }
   }
 
   func setup() { runSetup { try local.setup() } }
 
-  func runSetup(_ command: () throws -> LocalAI.Command) {
+  func runSetup(timeout: Duration? = nil, _ command: () throws -> LocalAI.Command) {
     guard !busy else { return }
     let stream = LocalAISetupStream()
+    setupStream = stream
     setupRevision = -1
     setupFailure = nil
+    setupCancelling = false
     refreshSetupConsole(stream)
     logs = ""
     activity = .setup
@@ -55,12 +59,12 @@ final class LocalAIStore: ObservableObject {
     do {
       let child = try command().process()
       process = child
-      try stream.start(child) { [weak self] failure in
+      try stream.start(child, timeout: timeout) { [weak self] failure, cancelled in
         guard let self, self.process === child else { return }
         self.setupRefresh?.cancel()
         self.setupRefresh = nil
         self.refreshSetupConsole(stream)
-        self.finishSetup(failure: failure)
+        self.finishSetup(failure: failure, cancelled: cancelled)
       }
       // Poll the bounded snapshot; the reader does not queue a UI callback for every write.
       setupRefresh = Task { [weak self] in
@@ -84,12 +88,22 @@ final class LocalAIStore: ObservableObject {
     setupConsole.text = snapshot.text
   }
 
-  private func finishSetup(failure: LocalAISetupFailure?) {
+  func cancelSetup() {
+    guard activity == .setup, !setupCancelling else { return }
+    setupCancelling = true
+    message = "Cancelling MLX setup…"
+    setupStream?.cancel()
+  }
+
+  private func finishSetup(failure: LocalAISetupFailure?, cancelled: Bool = false) {
     process = nil
+    setupStream = nil
+    setupCancelling = false
     setupFailure = failure
-    runtimeReady = failure == nil
+    runtimeReady = failure == nil && !cancelled
     activity = nil
-    message = failure == nil ? "MLX runtime is ready." : "MLX setup failed. See the Setup Console for details."
+    if cancelled { message = "MLX setup cancelled. You can run setup again." }
+    else { message = failure == nil ? "MLX runtime is ready." : "MLX setup failed. See the Setup Console for details." }
   }
 
   func download() {
@@ -124,7 +138,8 @@ final class LocalAIStore: ObservableObject {
 
   func stopForAppTermination() async {
     guard let process, process.isRunning else { return }
-    stop()
+    if activity == .setup { cancelSetup() }
+    else { stop() }
     for _ in 0..<30 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
   }
@@ -135,30 +150,21 @@ final class LocalAIStore: ObservableObject {
     catch { message = "Could not save Local AI settings: \(error.localizedDescription)"; return false }
   }
 
-  private func run(_ kind: Activity, _ status: String, command: () throws -> LocalAI.Command) {
+  private func run(_ kind: Activity, _ status: String, timeout: Duration? = nil,
+                   command: () throws -> LocalAI.Command) {
     guard !busy else { return }
     do {
       let child = try command().process()
-      let output = Pipe()
-      let reader = output.fileHandleForReading
-      child.standardOutput = output
-      child.standardError = output
       pendingOutput.removeAll()
       logs = ""
       process = child
       activity = kind
       message = status
-      // Drain the pipe on a single queue, then dispatch each chunk and finalization
-      // in order. EOF follows termination when the child closes its output.
-      try child.run()
-      try? output.fileHandleForWriting.close()
-      DispatchQueue.global(qos: .utility).async { [weak self] in
-        while let chunk = try? reader.read(upToCount: 4096), !chunk.isEmpty {
-          DispatchQueue.main.async { [weak self] in self?.consume(chunk, child: child) }
-        }
-        child.waitUntilExit()
-        try? reader.close()
-        DispatchQueue.main.async { [weak self] in self?.finished(child, kind: kind) }
+      try LocalAIProcessOutput.start(child, timeout: timeout) { [weak self] bytes in
+        let chunk = Data(bytes)
+        DispatchQueue.main.async { self?.consume(chunk, child: child) }
+      } onExit: { [weak self] stop, _ in
+        DispatchQueue.main.async { self?.finished(child, kind: kind, timedOut: stop == .timedOut) }
       }
     } catch {
       process = nil
@@ -188,18 +194,23 @@ final class LocalAIStore: ObservableObject {
     if logs.count > 12_000 { logs = String(logs.suffix(12_000)) }
   }
 
-  private func finished(_ child: Process, kind: Activity) {
+  private func finished(_ child: Process, kind: Activity, timedOut: Bool) {
     guard process === child else { return }
     appendLog(String(decoding: pendingOutput, as: UTF8.self))
     pendingOutput.removeAll()
     let stopped = activity == .stopping
     process = nil
     activity = nil
-    let success = child.terminationStatus == 0
+    let success = !timedOut && child.terminationReason == .exit && child.terminationStatus == 0
     switch kind {
     case .checking, .setup:
       runtimeReady = success
-      message = success ? "MLX runtime is ready." : "MLX is not ready. Run Set Up MLX or check the log."
+      if timedOut {
+        message = "The MLX runtime check timed out. Run Set Up MLX to repair the runtime."
+        appendLog("\nMLX runtime check timed out.\n")
+      } else {
+        message = success ? "MLX runtime is ready." : "MLX is not ready. Run Set Up MLX or check the log."
+      }
     case .download:
       if success { setModel(local.model) }
       else { message = "Download failed. Check the log, then retry to resume." }

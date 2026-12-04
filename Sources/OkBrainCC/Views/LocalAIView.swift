@@ -15,11 +15,14 @@ struct LocalAIView: View {
             HStack {
               Button(store.runtimeReady ? "Reinstall MLX" : "Set Up MLX") { store.setup() }
                 .disabled(store.busy || !LocalAI.supportsMLX)
-              if store.activity == .setup { ProgressView("Setting up MLX…").controlSize(.small) }
+              if store.activity == .setup {
+                ProgressView(store.setupCancelling ? "Cancelling setup…" : "Setting up MLX…").controlSize(.small)
+                Button("Cancel Setup", action: store.cancelSetup).disabled(store.setupCancelling)
+              }
               Link("MLX LM project", destination: Self.mlxPage)
             }
             Text(LocalAI.supportsMLX
-                 ? "Setup downloads a private Python environment and MLX packages. No Homebrew or system Python required."
+                 ? "Setup downloads private Python and MLX packages. OkBrainCC does not request Touch ID, Keychain access, administrator privileges, or macOS permission for this step. If a prompt appears, cancel it and check which app is asking."
                  : "MLX requires OkBrainCC to run natively on an Apple silicon Mac.")
               .foregroundStyle(.secondary)
             if let failure = store.setupFailure { SetupFailureCallout(failure: failure) }
@@ -87,7 +90,7 @@ struct LocalAIView: View {
       }
       .padding(.trailing, 8)
     }
-    .onAppear(perform: store.check)
+    .onAppear { store.check() }
   }
 
   private func chooseFolder() {
