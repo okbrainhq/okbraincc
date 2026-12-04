@@ -62,6 +62,9 @@ verify_bundle() {
   for script in db-maintenance.py db-retention.py db-maintenance-dry-run.sh db-maintenance-apply.sh db-maintenance-vacuum.sh; do
     cmp "$deploy_backup_agent_dir/$script" "$backup_agent_dir/$script"
   done
+  for script in setup.sh local_ai.py; do
+    cmp "$ROOT_DIR/scripts/deploy/LocalAI/$script" "$app_bundle/Contents/Resources/LocalAI/$script"
+  done
   /usr/bin/plutil -lint "$info_plist" >/dev/null
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$info_plist")" = "$app_name"
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info_plist")" = "$bundle_id"
@@ -77,6 +80,9 @@ if [ -d "$ROOT_DIR/Tests" ] && find "$ROOT_DIR/Tests" -type f -name '*.swift' | 
 else
   echo "No SwiftPM test target found; skipping swift test."
 fi
+
+section "Local AI headless verification"
+/usr/bin/python3 "$ROOT_DIR/scripts/test-local-ai.py" "$(swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)/$APP_BASENAME"
 
 section "Backup scheduler verification"
 cp "$ROOT_DIR/scripts/verify_scheduler.swift" "$SCHEDULER_TEST_DIR/main.swift"

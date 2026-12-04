@@ -30,6 +30,8 @@ struct DetailView: View {
         BackupAgentView(definition: .prodboxSandbox)
       case .dbMaintenance:
         DBMaintenanceView()
+      case .localAI:
+        LocalAIView()
       }
 
       Spacer()

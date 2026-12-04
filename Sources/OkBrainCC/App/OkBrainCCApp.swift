@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ShutdownPanelController.shared.show(message: "Stopping services…")
 
     Task {
+      await LocalAIStore.shared.stopForAppTermination()
       if DBMaintenanceStore.shared.activeRunID != nil {
         ShutdownPanelController.shared.show(message: "Stopping maintenance and restoring configured writers…")
         await DBMaintenanceStore.shared.stopForAppTermination()
@@ -43,6 +44,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+struct OkBrainCCEntry {
+  @MainActor
+  static func main() {
+    let args = Array(CommandLine.arguments.dropFirst())
+    let commandArgs = Array(args.drop(while: { ["--dev", "--prod"].contains($0) }))
+    guard commandArgs.first == "local-ai" else { OkBrainCCApp.main(); return }
+    do { try LocalAI.cli(Array(commandArgs.dropFirst())) }
+    catch {
+      FileHandle.standardError.write(Data("Local AI: \(error.localizedDescription)\n".utf8))
+      exit(1)
+    }
+  }
+}
+
 struct OkBrainCCApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
