@@ -2,19 +2,29 @@ import Darwin
 import SwiftUI
 
 @MainActor
+final class LocalAISetupConsole: ObservableObject {
+  @Published fileprivate(set) var text = ""
+}
+
+@MainActor
 final class LocalAIStore: ObservableObject {
-  static let shared = LocalAIStore()
+  static let shared = LocalAIStore(local: LocalAI())
   enum Activity { case checking, setup, download, starting, serving, stopping }
   @Published var settings = LocalAISettings()
   @Published private(set) var activity: Activity?
   @Published private(set) var runtimeReady = false
   @Published private(set) var message = "Set up the runtime, then choose a chat model."
   @Published private(set) var logs = ""
-  private let local = LocalAI()
+  @Published private(set) var setupFailure: LocalAISetupFailure?
+  let setupConsole = LocalAISetupConsole()
+  private let local: LocalAI
   private var process: Process?
   private var pendingOutput = Data()
+  private var setupRefresh: Task<Void, Never>?
+  private var setupRevision = -1
 
-  private init() {
+  init(local: LocalAI) {
+    self.local = local
     do {
       settings = try local.load()
       if settings.modelPath == nil, local.hasDownloadedModel { settings.modelPath = local.model.path }
@@ -31,7 +41,56 @@ final class LocalAIStore: ObservableObject {
     run(.checking, "Checking the private MLX runtime…") { try local.runtime(["check"]) }
   }
 
-  func setup() { run(.setup, "Setting up MLX…") { try local.setup() } }
+  func setup() { runSetup { try local.setup() } }
+
+  func runSetup(_ command: () throws -> LocalAI.Command) {
+    guard !busy else { return }
+    let stream = LocalAISetupStream()
+    setupRevision = -1
+    setupFailure = nil
+    refreshSetupConsole(stream)
+    logs = ""
+    activity = .setup
+    message = "Setting up MLX…"
+    do {
+      let child = try command().process()
+      process = child
+      try stream.start(child) { [weak self] failure in
+        guard let self, self.process === child else { return }
+        self.setupRefresh?.cancel()
+        self.setupRefresh = nil
+        self.refreshSetupConsole(stream)
+        self.finishSetup(failure: failure)
+      }
+      // Poll the bounded snapshot; the reader does not queue a UI callback for every write.
+      setupRefresh = Task { [weak self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .milliseconds(100)) }
+          catch { break }
+          guard let self else { return }
+          self.refreshSetupConsole(stream)
+        }
+      }
+    } catch {
+      let failure = stream.recordLaunchFailure(error)
+      refreshSetupConsole(stream)
+      finishSetup(failure: failure)
+    }
+  }
+
+  private func refreshSetupConsole(_ stream: LocalAISetupStream) {
+    guard let snapshot = stream.snapshot(after: setupRevision) else { return }
+    setupRevision = snapshot.revision
+    setupConsole.text = snapshot.text
+  }
+
+  private func finishSetup(failure: LocalAISetupFailure?) {
+    process = nil
+    setupFailure = failure
+    runtimeReady = failure == nil
+    activity = nil
+    message = failure == nil ? "MLX runtime is ready." : "MLX setup failed. See the Setup Console for details."
+  }
 
   func download() {
     guard runtimeReady else { return }
