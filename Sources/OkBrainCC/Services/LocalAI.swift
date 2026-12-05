@@ -2,25 +2,81 @@ import Darwin
 import Foundation
 
 struct LocalAISettings: Codable {
+  static let defaultBindIP = "127.0.0.1"
   static let defaultPort = 11535
   static let defaultModel = "qwen3:0.6b"
+  var bindIP = defaultBindIP
   var port = "\(defaultPort)"
   var modelPath: String? = nil
   var modelID = defaultModel
 
-  var portNumber: Int? {
-    guard let number = Int(port), (1...65535).contains(number) else { return nil }
-    return number
+  private enum CodingKeys: String, CodingKey { case bindIP, port, modelPath, modelID }
+
+  init() {}
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    // Only a missing key (settings from before bind IP was added) gets the default.
+    if values.contains(.bindIP) { bindIP = try values.decode(String.self, forKey: .bindIP) }
+    port = try values.decode(String.self, forKey: .port)
+    modelPath = try values.decodeIfPresent(String.self, forKey: .modelPath)
+    modelID = try values.decode(String.self, forKey: .modelID)
   }
 
-  var baseURL: String? {
-    guard let portNumber else { return nil }
-    return "http://127.0.0.1:\(portNumber)/v1"
+  var endpoint: Result<LocalAIEndpoint, LocalAI.Failure> {
+    LocalAIEndpoint.validate(bindIP: bindIP, port: port)
+  }
+}
+
+struct LocalAIEndpoint: Equatable {
+  let ip: String
+  let port: Int
+  let isLoopback: Bool
+  private let isIPv6: Bool
+
+  private init(ip: String, port: Int, isLoopback: Bool, isIPv6: Bool) {
+    self.ip = ip
+    self.port = port
+    self.isLoopback = isLoopback
+    self.isIPv6 = isIPv6
+  }
+
+  var authority: String { "\(isIPv6 ? "[\(ip)]" : ip):\(port)" }
+  var baseURL: String { "http://\(authority)/v1" }
+
+  static func validate(bindIP: String, port: String) -> Result<Self, LocalAI.Failure> {
+    guard let port = Int(port), (1...65535).contains(port) else {
+      return .failure(.init("Enter a port between 1 and 65535."))
+    }
+    let ip = bindIP.trimmingCharacters(in: .whitespacesAndNewlines)
+    let invalid = LocalAI.Failure("Enter a specific IPv4 or unscoped IPv6 bind IP. Wildcards, hostnames and link-local IPv6 addresses are not supported.")
+    guard !ip.utf8.contains(0) else { return .failure(invalid) }
+
+    var v4 = in_addr()
+    if inet_pton(AF_INET, ip, &v4) == 1 {
+      let bits = UInt32(bigEndian: v4.s_addr)
+      guard bits != 0, bits != .max, bits >> 28 != 0xE else { return .failure(invalid) }
+      return .success(Self(ip: ip, port: port, isLoopback: bits >> 24 == 127, isIPv6: false))
+    }
+
+    var v6 = in6_addr()
+    guard inet_pton(AF_INET6, ip, &v6) == 1 else { return .failure(invalid) }
+    let bytes = withUnsafeBytes(of: v6) { Array($0) }
+    let isMapped = bytes.prefix(10).allSatisfy { $0 == 0 } && bytes[10] == 0xff && bytes[11] == 0xff
+    let isLinkLocal = bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80
+    guard bytes.contains(where: { $0 != 0 }), bytes[0] != 0xff, !isMapped, !isLinkLocal else {
+      return .failure(invalid)
+    }
+    var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+    guard inet_ntop(AF_INET6, &v6, &buffer, socklen_t(buffer.count)) != nil else { return .failure(invalid) }
+    let canonical = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    let isLoopback = bytes.prefix(15).allSatisfy { $0 == 0 } && bytes[15] == 1
+    return .success(Self(ip: canonical, port: port, isLoopback: isLoopback, isIPv6: true))
   }
 }
 
 struct LocalAI {
-  static let readyLine = "OKBRAINCC_LOCAL_AI_READY"
+  static let readyPrefix = "OKBRAINCC_LOCAL_AI_READY "
   static let modelRepo = "mlx-community/Qwen3-0.6B-4bit"
   static var supportsMLX: Bool {
     #if arch(arm64)
@@ -134,10 +190,14 @@ struct LocalAI {
     return try runtime(["download", model.path])
   }
 
-  func serve(settings: LocalAISettings, mock: Bool = false) throws -> Command {
-    guard let port = settings.portNumber else { throw Failure("Enter a port between 1 and 65535.") }
-    var arguments = ["serve", "--port", "\(port)", "--runtime", mock ? "mock" : "mlx-python",
-                     "--model-id", mock ? "mock" : settings.modelID]
+  func serve(settings: LocalAISettings, approvedEndpoint: LocalAIEndpoint? = nil, mock: Bool = false) throws -> Command {
+    let endpoint = try settings.endpoint.get()
+    guard endpoint.isLoopback || approvedEndpoint == endpoint else {
+      throw Failure("Confirm trusted-network access before starting Local AI at \(endpoint.baseURL).")
+    }
+    var arguments = ["serve", "--port", "\(endpoint.port)", "--bind-ip", endpoint.ip,
+                     "--runtime", mock ? "mock" : "mlx-python", "--model-id", mock ? "mock" : settings.modelID]
+    if !endpoint.isLoopback { arguments.append("--allow-non-loopback") }
     if let path = settings.modelPath { arguments += ["--model-path", path] }
     return try runtime(arguments, mock: mock)
   }
@@ -146,7 +206,7 @@ struct LocalAI {
     let usage = """
       Usage: OkBrainCC local-ai check | setup | download | serve [--port PORT]
                              [--runtime mlx-python|mock] [--chat-path FOLDER] [--chat-alias ID]
-      The CLI shares the GUI's environment, model and default port, and serves only on 127.0.0.1.
+      The CLI shares the GUI's environment, saved model and port. It always binds to 127.0.0.1, independently of the GUI's bind IP.
       Set OKBRAINCC_ENV=dev for a raw SwiftPM binary to use the dev profile.
       """
     if args.isEmpty || args == ["--help"] { print(usage); return }
@@ -158,6 +218,8 @@ struct LocalAI {
     case "download" where args.count == 1: command = try local.download()
     case "serve":
       var settings = try local.load()
+      // Non-loopback binding is a GUI-only choice and requires confirmation each time.
+      settings.bindIP = LocalAISettings.defaultBindIP
       // The CLI download shares files without overwriting the GUI's selected model.
       if settings.modelPath == nil, local.hasDownloadedModel {
         settings.modelPath = local.model.path

@@ -18,17 +18,21 @@ Run one text chat model on an Apple silicon Mac with the open-source [Apple MLX 
 
 1. Open **Local AI → Set Up MLX**. The app downloads a checksum-verified [Astral uv release](https://github.com/astral-sh/uv/releases/tag/0.11.14), installs private Python 3.12 and MLX LM wheels, then checks that MLX can run on Metal. Use a native Apple silicon build on macOS 14 or later. No Homebrew, system Python, administrator access, or global package install is needed. Setup needs Internet access to GitHub and PyPI.
 2. Click **Download Qwen3 0.6B (4-bit)** (~350 MB, pinned revision via [Hugging Face Hub](https://huggingface.co/docs/huggingface_hub/en/guides/download)). Retry to resume an interrupted download. Alternatively, choose a trusted MLX LM text-chat folder with safetensors, tokenizer, and config files. The app does not enable remote model code. The chosen **API model ID** is what clients send as `model`.
-3. Set **Port** (default `11535`) and click **Start**. Wait for **Local AI is running** and copy the base URL. The default `http://127.0.0.1:11535/v1` is a loopback-only listener (no auth; if a client insists on a key it can use a placeholder). **Stop** closes the listener and unloads the model; quitting the app also stops it. Closing the window does not quit the menu-bar app.
+3. Set **Bind IP** and **Port** beside each other, then click **Start**. The default `http://127.0.0.1:11535/v1` remains loopback-only, including for settings saved before Bind IP was added. The GUI saves the bind IP with the port. Wait for **Local AI is running**, then use **Copy URL** for the API base URL. **Stop** closes the listener and unloads the model; quitting the app also stops it. Closing the window does not quit the menu-bar app.
+
+Enter a single numeric IPv4 or unscoped IPv6 address assigned to this Mac, for example `127.0.0.1` or `::1`. Enter IPv6 without brackets; the copied URL will add them (`http://[::1]:11535/v1`). Wildcards such as `0.0.0.0` and `::`, hostnames, broadcasts (`255.255.255.255`), multicast, IPv4-mapped IPv6, and scoped/link-local IPv6 aren't supported. An unavailable address or occupied port fails at the requested endpoint; there is no fallback. The app doesn't change VM settings, interfaces, routing, or firewall rules.
+
+Each non-loopback start requires confirmation. Use it **only on a trusted network, never exposed to the internet**: anyone who can reach the address can call the API, with no authentication or HTTPS. Prompts and responses travel in cleartext. A placeholder API key some clients require isn't authentication. Local startup health is checked directly against the bound address without system or environment proxies; this does not verify reachability from other devices.
 
 **Set Up MLX** does not request Touch ID, Keychain access, administrator privileges, or macOS permissions. If a prompt appears, cancel it and check which app is asking. The **Setup Console** in **Runtime** shows stdout and stderr together, with messages before quiet steps. These are stage messages, not a download percentage. Setup has no fixed time limit; use **Cancel Setup** to stop and retry. The automatic runtime check when you open Local AI still times out after 60 seconds.
 
 If setup fails, a callout above the console names the failed step and shows a sanitized diagnostic from that step, or the exit code when there is no clear diagnostic. Scroll and select text in the console, or click **Copy Output** to copy the retained transcript. It keeps the most recent 64 KiB (with a notice if older output was trimmed) until the next setup attempt or app quit. Complete URLs are replaced with `[URL redacted]` before display or copying, including credentials or tokens in package-index URLs. This is URL redaction, not a general secret detector. Very long output lines are omitted. The setup console is separate from the download/server log.
 
-The API supports `GET /health`, `GET /v1/models`, and `POST /v1/chat/completions` (plain text messages, one choice, JSON or SSE streaming). It does not provide embeddings, tools, sampling controls, or Ollama endpoints. Only one generation runs at a time; a concurrent request gets `429`.
+The API supports `GET /health` (returns `status` and the bound `base_url`), `GET /v1/models`, and `POST /v1/chat/completions` (plain text messages, one choice, JSON or SSE streaming). It does not provide embeddings, tools, sampling controls, or Ollama endpoints. Only one generation runs at a time; a concurrent request gets `429`.
 
 ### Headless CLI and tests
 
-The CLI uses the same setup, model files, and listener as the GUI. Runtime, caches, and settings live in `~/Library/Application Support/OkBrainCC/LocalAI` (dev: `OkBrainCC-dev/LocalAI`). A raw SwiftPM binary defaults to prod; use `OKBRAINCC_ENV=dev` for dev. Optionally set `OKBRAINCC_LOCAL_AI_HOME` to a dedicated test directory. CLI `serve` shares the saved model and port and always binds to `127.0.0.1`. Stop it with Ctrl-C.
+The CLI uses the same setup, model files, and server implementation as the GUI. Runtime, caches, and settings live in `~/Library/Application Support/OkBrainCC/LocalAI` (dev: `OkBrainCC-dev/LocalAI`). A raw SwiftPM binary defaults to prod; use `OKBRAINCC_ENV=dev` for dev. Optionally set `OKBRAINCC_LOCAL_AI_HOME` to a dedicated test directory. CLI `serve` shares the saved model and port but deliberately always binds to `127.0.0.1`, independently of the GUI's bind IP. Stop it with Ctrl-C.
 
 ```bash
 swift build --disable-sandbox
@@ -46,7 +50,7 @@ Safe checks (no GUI launch, model download, or MLX install):
 bash scripts/test.sh --no-launch
 ```
 
-The setup-console check uses fake commands and temporary state. It verifies live output, bounded buffering, sanitized diagnostics, completion when a descendant keeps the pipe open, timeout and cancellation, retry, and recovery from a stalled runtime check. The suite builds and checks dev/prod bundles under `dist/` without installing or launching them.
+The setup-console check uses fake commands and temporary state. It verifies live output, bounded buffering, sanitized diagnostics, completion when a descendant keeps the pipe open, timeout and cancellation, retry, and recovery from a stalled runtime check. Bind tests cover settings migration, validation, approval, and failures. Non-loopback addresses are mocked; only IPv4 and IPv6 loopback sockets are opened, with the mock runtime and unusable proxy settings. The suite builds and checks dev/prod bundles under `dist/` without installing or launching them.
 
 ## DB Maintenance
 

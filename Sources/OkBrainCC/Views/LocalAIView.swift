@@ -3,6 +3,9 @@ import SwiftUI
 
 struct LocalAIView: View {
   @ObservedObject private var store = LocalAIStore.shared
+  @State private var showNetworkConfirmation = false
+  @State private var pendingEndpoint: LocalAIEndpoint?
+  private static let networkWarning = "Anyone who can reach this address can use the API. There is no authentication or HTTPS; prompts and responses are sent in cleartext. Use only on a trusted network. Do not expose it to the internet."
   private static let modelPage = URL(string: "https://huggingface.co/\(LocalAI.modelRepo)")!
   private static let mlxPage = URL(string: "https://github.com/ml-explore/mlx-lm")!
 
@@ -53,24 +56,34 @@ struct LocalAIView: View {
         GroupBox("3. Server") {
           VStack(alignment: .leading, spacing: 10) {
             HStack {
+              Text("Bind IP")
+              TextField("Bind IP", text: $store.settings.bindIP).labelsHidden().frame(width: 200)
               Text("Port")
-              TextField("Port", text: $store.settings.port).labelsHidden().frame(width: 100)
-                .disabled(store.busy)
+              TextField("Port", text: $store.settings.port).labelsHidden().frame(width: 80)
             }
-            Text("Listens on this Mac’s loopback address only.").foregroundStyle(.secondary)
+            .disabled(store.busy)
 
-            if let url = store.settings.baseURL {
+            let endpoint = store.activeEndpoint ?? (try? store.settings.endpoint.get())
+            if let endpoint {
+              if endpoint.isLoopback {
+                Text("Only clients on this Mac can connect to this loopback address.").foregroundStyle(.secondary)
+              } else {
+                Label(Self.networkWarning, systemImage: "exclamationmark.triangle")
+                  .foregroundStyle(.orange)
+              }
               HStack {
                 Text("Base URL")
-                Text(url).font(.body.monospaced()).textSelection(.enabled)
-                Button("Copy URL") { copy(url) }
+                Text(endpoint.baseURL).font(.body.monospaced()).textSelection(.enabled)
+                Button("Copy URL") { copy(endpoint.baseURL) }
               }
+            } else if case .failure(let error) = store.settings.endpoint {
+              Text(error.localizedDescription).foregroundStyle(.secondary)
             }
 
             HStack {
-              Button("Start", action: store.start)
+              Button("Start", action: requestStart)
                 .buttonStyle(.borderedProminent)
-                .disabled(store.busy || !store.runtimeReady || store.settings.modelPath == nil || store.settings.baseURL == nil)
+                .disabled(store.busy || !store.runtimeReady || store.settings.modelPath == nil || endpoint == nil)
               Button("Stop", action: store.stop).disabled(!store.canStop)
               if store.busy && store.activity != .serving && store.activity != .setup {
                 ProgressView().controlSize(.small)
@@ -91,6 +104,24 @@ struct LocalAIView: View {
       .padding(.trailing, 8)
     }
     .onAppear { store.check() }
+    .alert("Start Local AI on a network address?", isPresented: $showNetworkConfirmation, presenting: pendingEndpoint) { endpoint in
+      Button("Cancel", role: .cancel) { pendingEndpoint = nil }
+      Button("Start on Trusted Network") {
+        pendingEndpoint = nil
+        store.start(approvedEndpoint: endpoint)
+      }
+    } message: { endpoint in
+      Text("\(endpoint.baseURL)\n\n\(Self.networkWarning)")
+    }
+  }
+
+  private func requestStart() {
+    guard let endpoint = try? store.settings.endpoint.get() else { return }
+    if endpoint.isLoopback { store.start() }
+    else {
+      pendingEndpoint = endpoint
+      showNetworkConfirmation = true
+    }
   }
 
   private func chooseFolder() {

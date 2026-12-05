@@ -1,13 +1,18 @@
 """Small single-model API using the public mlx_lm load/stream_generate APIs."""
 import argparse
+import ipaddress
 import json
 import platform
 import re
+import socket
 import threading
 import time
 import uuid
+from contextlib import closing
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 
 
 REPO = "mlx-community/Qwen3-0.6B-4bit"
@@ -94,7 +99,7 @@ def request_handler(model_id, generate):
 
         def do_GET(self):
             if self.path == "/health":
-                self.reply(200, {"status": "ok"})
+                self.reply(200, {"status": "ok", "base_url": self.server.base_url})
             elif self.path == "/v1/models":
                 self.reply(200, {"object": "list", "data": [
                     {"id": model_id, "object": "model", "created": 0, "owned_by": "local"}]})
@@ -191,20 +196,93 @@ def request_handler(model_id, generate):
     return Handler
 
 
+def bind_address(value):
+    invalid = "Enter a specific IPv4 or unscoped IPv6 bind IP. Wildcards, hostnames and link-local IPv6 addresses are not supported."
+    value = value.strip()
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            ip = ipaddress.ip_address(socket.inet_pton(family, value))
+            break
+        except (OSError, ValueError):
+            continue
+    else:
+        raise ValueError(invalid)
+    if (ip.is_unspecified or ip.is_multicast
+            or (ip.version == 4 and int(ip) == 0xffffffff)
+            or (ip.version == 6 and (ip.ipv4_mapped is not None or ip.is_link_local))):
+        raise ValueError(invalid)
+    return ip
+
+
+def http_origin(host, port):
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
+
+
+class LocalHTTPServer(ThreadingHTTPServer):
+    def server_bind(self):
+        if self.address_family == socket.AF_INET6:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        # Use the numeric bound address; HTTPServer.server_bind also performs a reverse lookup.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+        self.base_url = http_origin(self.server_name, self.server_port) + "/v1"
+
+
+class LocalIPv6HTTPServer(LocalHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def probe_health(host, port, base_url):
+    url = http_origin(host, port) + "/health"
+    try:
+        # Direct socket HTTP only. This client does not use system/env proxies or follow redirects.
+        with closing(HTTPConnection(host, port, timeout=5)) as connection:
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError(f"HTTP {response.status}")
+            if json.loads(response.read(4096)) != {"status": "ok", "base_url": base_url}:
+                raise ValueError("Unexpected health response.")
+    except (OSError, HTTPException, ValueError) as error:
+        raise RuntimeError(f"Health check failed at {url}: {error}") from error
+
+
 def serve(args):
     if not 1 <= args.port <= 65535:
         raise ValueError("Port must be 1–65535.")
-    address = ("127.0.0.1", args.port)
+    ip = bind_address(args.bind_ip)
+    family = socket.AF_INET if ip.version == 4 else socket.AF_INET6
+    host = socket.inet_ntop(family, ip.packed)
+    requested_url = http_origin(host, args.port) + "/v1"
+    if not ip.is_loopback and not args.allow_non_loopback:
+        raise ValueError(f"Non-loopback launch at {requested_url} requires trusted-network confirmation; the API has no authentication or HTTPS.")
     if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,128}", args.model_id):
         raise ValueError("Invalid model id.")
+    server_type = LocalHTTPServer if ip.version == 4 else LocalIPv6HTTPServer
+    try:
+        server = server_type((host, args.port), BaseHTTPRequestHandler, bind_and_activate=False)
+    except OSError as error:
+        raise RuntimeError(f"Could not create listener for {requested_url}: {error}") from error
     # Verify bind/port before loading weights, but don't listen until model load succeeds.
-    with ThreadingHTTPServer(address, BaseHTTPRequestHandler, bind_and_activate=False) as server:
-        server.server_bind()
+    with server:
+        try:
+            server.server_bind()
+        except OSError as error:
+            raise RuntimeError(f"Could not bind {requested_url}: {error}") from error
         server.RequestHandlerClass = request_handler(args.model_id, inference(args))
-        server.server_activate()
-        print(READY, flush=True)
-        print(f"Listening at http://{address[0]}:{address[1]}/v1", flush=True)
-        server.serve_forever()
+        try:
+            server.server_activate()
+        except OSError as error:
+            raise RuntimeError(f"Could not listen at {server.base_url}: {error}") from error
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            probe_health(server.server_name, server.server_port, server.base_url)
+            print(f"Listening at {server.base_url}", flush=True)
+            print(f"{READY} {server.base_url}", flush=True)
+            worker.join()
+        finally:
+            server.shutdown()
 
 
 def main():
@@ -214,7 +292,10 @@ def main():
     fetch = actions.add_parser("download")
     fetch.add_argument("destination")
     api = actions.add_parser("serve")
+    api.add_argument("--bind-ip", default="127.0.0.1")
     api.add_argument("--port", default=11535, type=int)
+    api.add_argument("--allow-non-loopback", action="store_true",
+                     help="acknowledge that the unauthenticated HTTP API is for trusted networks only")
     api.add_argument("--runtime", choices=["mlx-python", "mock"], default="mlx-python")
     api.add_argument("--model-path")
     api.add_argument("--model-id", required=True)
