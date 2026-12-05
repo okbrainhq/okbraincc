@@ -16,7 +16,7 @@ struct VerifyLocalAISetup {
     try await testAutomaticCheckTimeoutUnblocksSetup()
     print("Local AI setup: inherited output, closed stdin, hung process timeout, cancellation and check recovery passed")
     try await testBindSettingsAndLaunch()
-    print("Local AI server: saved/default address, input validation, approval, launch endpoint and failure reporting passed (no sockets)")
+    print("Local AI server: approved endpoint, live/private/bounded output, stop, restart and exit handling passed (fake processes, no sockets)")
   }
 
   private static func expect(_ condition: Bool, _ message: String = "unexpected result",
@@ -281,30 +281,87 @@ struct VerifyLocalAISetup {
     }
     try writeFakeRuntime(#"""
       [[ "$4 $5 $6 $7 $8 ${13}" == "serve --port 11536 --bind-ip 192.0.2.7 --allow-non-loopback" ]] || exit 12
+      cd "$HOME" || exit 13
+      [[ "$OKBRAINCC_SERVER_CONSOLE" == 1 ]] || exit 13
+      printf 'OKBRAINCC_LOCAL_AI_EVENT loading\n'
+      for ((i=0; i<100; i++)); do
+        [[ -f ready-gate ]] && break
+        /bin/sleep 0.05
+      done
+      [[ -f ready-gate ]] || exit 14
       printf 'OKBRAINCC_LOCAL_AI_READY http://192.0.2.7:11536/v1\n'
+      printf 'GET /v1/models?query-secret HTTP/1.1\n' >&2
+      printf 'Authorization: auth-secret\n' >&2
+      printf 'OKBRAINCC_LOCAL_AI_EVENT http GET /v1/models 200 prompt-secret\n'
+      printf 'OKBRAINCC_LOCAL_AI_EVENT http GET /health 200\n'
+      /usr/bin/awk 'BEGIN {for (i=0; i<500; i++) printf "x"; print "OKBRAINCC_LOCAL_AI_EVENT chat-failed"}'
+      printf 'OKBRAINCC_LOCAL_AI_EVENT http POST /v1/chat/completions '
+      /bin/sleep 0.1
+      printf '200\n'
+      for ((i=0; i<100; i++)); do
+        [[ -f burst-gate ]] && break
+        /bin/sleep 0.05
+      done
+      [[ -f burst-gate ]] || exit 15
+      /usr/bin/awk 'BEGIN {for (i=0; i<500; i++) print "OKBRAINCC_LOCAL_AI_EVENT http Other request 404"}'
+      printf 'OKBRAINCC_LOCAL_AI_EVENT http POST /v1/chat/completions 429\n'
       exec /bin/sleep 10
       """#)
     let command = try local.serve(settings: settings, approvedEndpoint: endpoint)
     expect(command.arguments.contains("--allow-non-loopback"))
     store.start(approvedEndpoint: endpoint)
     expectEqual(store.activeEndpoint, endpoint)
-    expect(store.message.contains(endpoint.baseURL))
-    let serving = await waitUntil(seconds: 3) { store.activity == .serving }
+    expect(store.serverConsole.text.contains(endpoint.baseURL))
+    let loading = await waitUntil(seconds: 3) { store.serverConsole.text.contains("Loading model and tokenizer") }
+    expect(loading && store.activity == .starting)
+    try Data().write(to: root.appendingPathComponent("ready-gate"))
+    let serving = await waitUntil(seconds: 3) {
+      store.activity == .serving && store.serverConsole.text.contains("POST /v1/chat/completions → 200")
+    }
     expect(serving && store.message.contains(endpoint.baseURL))
+    let live = store.serverConsole.text
+    expect(live.contains("Ready · \(endpoint.baseURL)"))
+    for hidden in ["query-secret", "auth-secret", "prompt-secret", "/health", "Chat generation failed", "OKBRAINCC_"] {
+      expect(!live.contains(hidden), "Unexpected console content: \(hidden)")
+    }
+    try Data().write(to: root.appendingPathComponent("burst-gate"))
+    let trimmed = await waitUntil(seconds: 3) { store.serverConsole.text.contains("→ 429") }
+    expect(trimmed && store.serverConsole.text.contains("Earlier server output was trimmed"))
+    expectEqual(store.serverConsole.text.split(separator: "\n").count, LocalAIServerStream.lineLimit + 1)
     store.stop()
+    expect(store.serverConsole.text.contains("Stopping Local AI"))
     let stopped = await waitUntil { !store.busy }
     expect(stopped && store.activeEndpoint == nil && store.message.contains(endpoint.baseURL))
+    expect(!store.serverFailed && store.serverConsole.text.contains("Local AI stopped"))
 
-    try writeFakeRuntime("echo 'Could not bind \(endpoint.baseURL): address not available' >&2; exit 1")
+    try writeFakeRuntime("echo 'OKBRAINCC_LOCAL_AI_EVENT bind-unavailable'; exit 1")
     store.start(approvedEndpoint: endpoint)
     let failed = await waitUntil { !store.busy }
     expect(failed && store.activeEndpoint == nil && store.message.contains(endpoint.baseURL))
-    expect(store.logs.contains("address not available"))
+    expect(store.serverFailed && store.serverConsole.text.contains("Address not available"))
+    expect(store.serverConsole.text.contains("Local AI stopped"), "Recent output should survive a restart")
+    expect(store.serverConsole.text.contains("could not start (exit code 1)"))
+    expect(!store.setupConsole.text.contains("Address not available"))
 
-    try writeFakeRuntime("echo 'OKBRAINCC_LOCAL_AI_READY http://127.0.0.1:11536/v1'; exec /bin/sleep 10")
+    try writeFakeRuntime("echo 'OKBRAINCC_LOCAL_AI_READY http://127.0.0.1:11536/v1?endpoint-secret'; exec /bin/sleep 10")
     store.start(approvedEndpoint: endpoint)
     let mismatched = await waitUntil(seconds: 3) { !store.busy }
-    expect(mismatched && store.activeEndpoint == nil && store.logs.contains("Unexpected listener endpoint"))
+    expect(mismatched && store.activeEndpoint == nil && store.serverConsole.text.contains("Unexpected listener endpoint"))
+    expect(!store.serverConsole.text.contains("endpoint-secret"))
+
+    try writeFakeRuntime("""
+      echo 'OKBRAINCC_LOCAL_AI_READY \(endpoint.baseURL)'
+      echo 'OKBRAINCC_LOCAL_AI_EVENT chat-failed'
+      /bin/sleep 5 &
+      printf 'OKBRAINCC_LOCAL_AI_EVENT loading'
+      exit 22
+      """)
+    store.start(approvedEndpoint: endpoint)
+    let crashed = await waitUntil(seconds: 3) { !store.busy }
+    expect(crashed && store.serverFailed, "Inherited pipe must not stall exit reporting")
+    expect(store.serverConsole.text.contains("Chat generation failed"))
+    expect(store.serverConsole.text.contains("exited unexpectedly (exit code 22)"))
+    expect(!store.serverConsole.text.contains("Loading model and tokenizer"), "Partial records must not be shown")
 
     try Data(#"{"port":"11536","modelID":"test","bindIP":null}"#.utf8).write(to: local.settingsURL)
     expect((try? local.load()) == nil)

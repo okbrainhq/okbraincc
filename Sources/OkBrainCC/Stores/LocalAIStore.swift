@@ -2,7 +2,7 @@ import Darwin
 import SwiftUI
 
 @MainActor
-final class LocalAISetupConsole: ObservableObject {
+final class LocalAIConsoleOutput: ObservableObject {
   @Published fileprivate(set) var text = ""
 }
 
@@ -18,7 +18,12 @@ final class LocalAIStore: ObservableObject {
   @Published private(set) var setupFailure: LocalAISetupFailure?
   @Published private(set) var setupCancelling = false
   @Published private(set) var activeEndpoint: LocalAIEndpoint?
-  let setupConsole = LocalAISetupConsole()
+  @Published private(set) var serverFailed = false
+  let setupConsole = LocalAIConsoleOutput()
+  let serverConsole = LocalAIConsoleOutput()
+  private let serverStream = LocalAIServerStream()
+  private var serverRefresh: Task<Void, Never>?
+  private var serverRevision = -1
   private let local: LocalAI
   private var setupStream: LocalAISetupStream?
   private var process: Process?
@@ -135,24 +140,88 @@ final class LocalAIStore: ObservableObject {
         return
       }
       guard save() else { return }
-      activeEndpoint = endpoint
-      run(.starting, "Starting Local AI at \(endpoint.baseURL) and loading the model…") {
-        try local.serve(settings: settings, approvedEndpoint: approvedEndpoint)
-      }
+      launchServer(endpoint, approvedEndpoint: approvedEndpoint)
     }
   }
 
+  private func launchServer(_ endpoint: LocalAIEndpoint, approvedEndpoint: LocalAIEndpoint?) {
+    serverFailed = false
+    activeEndpoint = endpoint
+    activity = .starting
+    message = "Starting Local AI and loading the model…"
+    serverStream.begin(at: endpoint)
+    refreshServerConsole()
+    do {
+      let child = try local.serve(settings: settings, approvedEndpoint: approvedEndpoint).process()
+      process = child
+      try serverStream.start(child, endpoint: endpoint) { [weak self] in
+        guard let self, self.process === child else { return }
+        self.finishServer(child, endpoint: endpoint)
+      }
+      serverRefresh = Task { [weak self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .milliseconds(100)) }
+          catch { break }
+          guard let self else { return }
+          self.refreshServerConsole()
+        }
+      }
+    } catch {
+      let reason = (error as? LocalAI.Failure)?.errorDescription ?? "Could not launch the server process."
+      message = "Could not start Local AI at \(endpoint.baseURL): \(reason)"
+      serverStream.append(message)
+      serverFailed = true
+      process = nil
+      activeEndpoint = nil
+      activity = nil
+      refreshServerConsole()
+    }
+  }
+
+  private func refreshServerConsole() {
+    guard let snapshot = serverStream.snapshot(after: serverRevision) else { return }
+    serverRevision = snapshot.revision
+    serverConsole.text = snapshot.text
+    if snapshot.readiness == .ready, activity == .starting, let endpoint = activeEndpoint {
+      activity = .serving
+      message = "Local AI is running at \(endpoint.baseURL)."
+    }
+  }
+
+  private func finishServer(_ child: Process, endpoint: LocalAIEndpoint) {
+    serverRefresh?.cancel()
+    serverRefresh = nil
+    refreshServerConsole()
+    let result = child.terminationReason == .uncaughtSignal
+      ? "signal \(child.terminationStatus)" : "exit code \(child.terminationStatus)"
+    if activity == .stopping {
+      message = "Local AI stopped at \(endpoint.baseURL)."
+      serverStream.append("Local AI stopped (\(result)).")
+    } else {
+      let problem = activity == .starting ? "Local AI could not start" : "Local AI exited unexpectedly"
+      message = "\(problem) at \(endpoint.baseURL). See the Server Console."
+      serverStream.append("\(problem) (\(result)).")
+      serverFailed = true
+    }
+    activeEndpoint = nil
+    activity = nil
+    process = nil
+    refreshServerConsole()
+  }
+
   func stop() {
-    guard let process, process.isRunning else { return }
+    guard canStop, let process, process.isRunning else { return }
     activity = .stopping
-    message = activeEndpoint.map { "Stopping Local AI at \($0.baseURL)…" } ?? "Stopping Local AI…"
-    process.terminate()
+    message = "Stopping Local AI…"
+    serverStream.stop()
+    refreshServerConsole()
   }
 
   func stopForAppTermination() async {
     guard let process, process.isRunning else { return }
     if activity == .setup { cancelSetup() }
-    else { stop() }
+    else if canStop { stop() }
+    else if activeEndpoint == nil { process.terminate() }
     for _ in 0..<30 where process.isRunning { try? await Task.sleep(for: .milliseconds(100)) }
     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
   }
@@ -180,12 +249,9 @@ final class LocalAIStore: ObservableObject {
         DispatchQueue.main.async { self?.finished(child, kind: kind, timedOut: stop == .timedOut) }
       }
     } catch {
-      let endpoint = activeEndpoint
       process = nil
-      activeEndpoint = nil
       activity = nil
-      message = endpoint.map { "Could not start Local AI at \($0.baseURL): \(error.localizedDescription)" }
-        ?? error.localizedDescription
+      message = error.localizedDescription
     }
   }
 
@@ -195,19 +261,7 @@ final class LocalAIStore: ObservableObject {
     while let newline = pendingOutput.firstIndex(of: 10) {
       let line = String(decoding: pendingOutput[..<newline], as: UTF8.self)
       pendingOutput.removeSubrange(...newline)
-      if let endpoint = activeEndpoint, line.hasPrefix(LocalAI.readyPrefix) {
-        guard activity == .starting else { continue }
-        if line == LocalAI.readyPrefix + endpoint.baseURL {
-          activity = .serving
-          message = "Local AI is running at \(endpoint.baseURL)."
-        } else {
-          appendLog("Unexpected listener endpoint; expected \(endpoint.baseURL). Stopping the server.\n\(line)\n")
-          if child.isRunning { child.terminate() }
-          return
-        }
-      } else {
-        appendLog(line + "\n")
-      }
+      appendLog(line + "\n")
     }
     if pendingOutput.count > 16_384 { pendingOutput.removeAll() }
   }
@@ -221,11 +275,7 @@ final class LocalAIStore: ObservableObject {
     guard process === child else { return }
     appendLog(String(decoding: pendingOutput, as: UTF8.self))
     pendingOutput.removeAll()
-    let stopped = activity == .stopping
-    let wasStarting = activity == .starting
-    let endpoint = activeEndpoint
     process = nil
-    activeEndpoint = nil
     activity = nil
     let success = !timedOut && child.terminationReason == .exit && child.terminationStatus == 0
     switch kind {
@@ -241,10 +291,7 @@ final class LocalAIStore: ObservableObject {
       if success { setModel(local.model) }
       else { message = "Download failed. Check the log, then retry to resume." }
     case .starting, .serving, .stopping:
-      let location = endpoint.map { " at \($0.baseURL)" } ?? ""
-      if stopped { message = "Local AI stopped\(location)." }
-      else if wasStarting { message = "Local AI could not start\(location). Check the log for details." }
-      else { message = "Local AI exited\(location). Check the log for details." }
+      break // Server lifecycle and output use the dedicated server stream.
     }
   }
 }

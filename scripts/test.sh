@@ -86,6 +86,7 @@ swiftc -parse-as-library -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
   "$ROOT_DIR/Sources/OkBrainCC/Support/AppEnvironment.swift" \
   "$ROOT_DIR/Sources/OkBrainCC/Services/LocalAI.swift" \
   "$ROOT_DIR/Sources/OkBrainCC/Services/LocalAISetupStream.swift" \
+  "$ROOT_DIR/Sources/OkBrainCC/Services/LocalAIServerStream.swift" \
   "$ROOT_DIR/Sources/OkBrainCC/Stores/LocalAIStore.swift" \
   "$ROOT_DIR/scripts/verify_local_ai_setup.swift" \
   -o "$SCHEDULER_TEST_DIR/verify_local_ai_setup"
