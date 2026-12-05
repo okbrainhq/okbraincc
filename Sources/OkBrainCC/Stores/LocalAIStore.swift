@@ -17,6 +17,7 @@ final class LocalAIStore: ObservableObject {
   @Published private(set) var logs = ""
   @Published private(set) var setupFailure: LocalAISetupFailure?
   @Published private(set) var setupCancelling = false
+  @Published private(set) var activeEndpoint: LocalAIEndpoint?
   let setupConsole = LocalAISetupConsole()
   private let local: LocalAI
   private var setupStream: LocalAISetupStream?
@@ -31,6 +32,8 @@ final class LocalAIStore: ObservableObject {
       settings = try local.load()
       if settings.modelPath == nil, local.hasDownloadedModel { settings.modelPath = local.model.path }
     } catch {
+      // Require an explicit IP rather than launch with defaults after a settings read failure.
+      settings.bindIP = ""
       message = "Could not read Local AI settings: \(error.localizedDescription)"
     }
   }
@@ -117,22 +120,32 @@ final class LocalAIStore: ObservableObject {
     if save() { message = "Selected \(url.lastPathComponent)." }
   }
 
-  func start() {
+  func start(approvedEndpoint: LocalAIEndpoint? = nil) {
     guard !busy, runtimeReady, settings.modelPath != nil else { return }
-    guard settings.portNumber != nil else {
-      message = "Enter a port between 1 and 65535."
-      return
-    }
-    guard save() else { return }
-    run(.starting, "Starting Local AI and loading the model…") {
-      try local.serve(settings: settings)
+    switch settings.endpoint {
+    case .failure(let error):
+      message = error.localizedDescription
+    case .success(let endpoint):
+      if let approvedEndpoint, approvedEndpoint != endpoint {
+        message = "The endpoint changed to \(endpoint.baseURL). Review it before starting Local AI."
+        return
+      }
+      guard endpoint.isLoopback || approvedEndpoint != nil else {
+        message = "Confirm trusted-network access before starting Local AI at \(endpoint.baseURL)."
+        return
+      }
+      guard save() else { return }
+      activeEndpoint = endpoint
+      run(.starting, "Starting Local AI at \(endpoint.baseURL) and loading the model…") {
+        try local.serve(settings: settings, approvedEndpoint: approvedEndpoint)
+      }
     }
   }
 
   func stop() {
     guard let process, process.isRunning else { return }
     activity = .stopping
-    message = "Stopping Local AI…"
+    message = activeEndpoint.map { "Stopping Local AI at \($0.baseURL)…" } ?? "Stopping Local AI…"
     process.terminate()
   }
 
@@ -167,9 +180,12 @@ final class LocalAIStore: ObservableObject {
         DispatchQueue.main.async { self?.finished(child, kind: kind, timedOut: stop == .timedOut) }
       }
     } catch {
+      let endpoint = activeEndpoint
       process = nil
+      activeEndpoint = nil
       activity = nil
-      message = error.localizedDescription
+      message = endpoint.map { "Could not start Local AI at \($0.baseURL): \(error.localizedDescription)" }
+        ?? error.localizedDescription
     }
   }
 
@@ -179,10 +195,17 @@ final class LocalAIStore: ObservableObject {
     while let newline = pendingOutput.firstIndex(of: 10) {
       let line = String(decoding: pendingOutput[..<newline], as: UTF8.self)
       pendingOutput.removeSubrange(...newline)
-      if line == LocalAI.readyLine, activity == .starting {
-        activity = .serving
-        message = "Local AI is running."
-      } else if line != LocalAI.readyLine {
+      if let endpoint = activeEndpoint, line.hasPrefix(LocalAI.readyPrefix) {
+        guard activity == .starting else { continue }
+        if line == LocalAI.readyPrefix + endpoint.baseURL {
+          activity = .serving
+          message = "Local AI is running at \(endpoint.baseURL)."
+        } else {
+          appendLog("Unexpected listener endpoint; expected \(endpoint.baseURL). Stopping the server.\n\(line)\n")
+          if child.isRunning { child.terminate() }
+          return
+        }
+      } else {
         appendLog(line + "\n")
       }
     }
@@ -199,7 +222,10 @@ final class LocalAIStore: ObservableObject {
     appendLog(String(decoding: pendingOutput, as: UTF8.self))
     pendingOutput.removeAll()
     let stopped = activity == .stopping
+    let wasStarting = activity == .starting
+    let endpoint = activeEndpoint
     process = nil
+    activeEndpoint = nil
     activity = nil
     let success = !timedOut && child.terminationReason == .exit && child.terminationStatus == 0
     switch kind {
@@ -215,7 +241,10 @@ final class LocalAIStore: ObservableObject {
       if success { setModel(local.model) }
       else { message = "Download failed. Check the log, then retry to resume." }
     case .starting, .serving, .stopping:
-      message = stopped ? "Local AI stopped." : "Local AI exited. Check the log for details."
+      let location = endpoint.map { " at \($0.baseURL)" } ?? ""
+      if stopped { message = "Local AI stopped\(location)." }
+      else if wasStarting { message = "Local AI could not start\(location). Check the log for details." }
+      else { message = "Local AI exited\(location). Check the log for details." }
     }
   }
 }

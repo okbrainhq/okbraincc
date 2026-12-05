@@ -15,6 +15,8 @@ struct VerifyLocalAISetup {
     try await testSetupTimeoutAndCancellation()
     try await testAutomaticCheckTimeoutUnblocksSetup()
     print("Local AI setup: inherited output, closed stdin, hung process timeout, cancellation and check recovery passed")
+    try await testBindSettingsAndLaunch()
+    print("Local AI server: saved/default address, input validation, approval, launch endpoint and failure reporting passed (no sockets)")
   }
 
   private static func expect(_ condition: Bool, _ message: String = "unexpected result",
@@ -217,6 +219,97 @@ struct VerifyLocalAISetup {
     store.runSetup { fakeCommand("exit 0") }
     let completed = await waitUntil { !store.busy }
     expect(completed && store.runtimeReady)
+  }
+
+  private static func testBindSettingsAndLaunch() async throws {
+    let root = try makeTempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let local = LocalAI(root: root)
+    let defaults = try local.load().endpoint.get()
+    expectEqual(defaults.baseURL, "http://127.0.0.1:11535/v1")
+    expect(defaults.isLoopback)
+    try Data(#"{"port":"11536","modelID":"test"}"#.utf8).write(to: local.settingsURL)
+    let legacy = try local.load().endpoint.get()
+    expectEqual(legacy.baseURL, "http://127.0.0.1:11536/v1")
+
+    var settings = try local.load()
+    for ip in ["", "localhost", "0.0.0.0", "::", "0:0:0:0:0:0:0:0", "*", "127.1", "127.0.0.1:80",
+               "127.0.0.1\0suffix", "256.0.0.1", "[::1]", "::ffff:127.0.0.1", "fe80::1", "fe80::1%en0",
+               "224.0.0.1", "ff02::1", "255.255.255.255"] {
+      settings.bindIP = ip
+      expect((try? settings.endpoint.get()) == nil, "Accepted invalid IP: \(ip)")
+    }
+    settings.bindIP = "127.0.0.2"
+    let alternateLoopback = try settings.endpoint.get()
+    expect(alternateLoopback.isLoopback)
+    settings.bindIP = " 0:0:0:0:0:0:0:1 "
+    let ipv6 = try settings.endpoint.get()
+    expectEqual(ipv6.baseURL, "http://[::1]:11536/v1")
+    expect(ipv6.isLoopback)
+    settings.port = "0"
+    expect((try? settings.endpoint.get()) == nil)
+    settings.port = "11536"
+
+    // These documentation addresses only go into a fake shell executable, never a real server.
+    settings.bindIP = "192.0.2.7"
+    settings.modelPath = root.path
+    try local.save(settings)
+    let endpoint = try local.load().endpoint.get()
+    expect(!endpoint.isLoopback)
+    expectEqual(endpoint.baseURL, "http://192.0.2.7:11536/v1")
+    expect((try? local.serve(settings: settings)) == nil)
+
+    let store = LocalAIStore(local: local)
+    store.runSetup { fakeCommand("exit 0") }
+    let ready = await waitUntil { store.runtimeReady }
+    expect(ready)
+    store.start()
+    expect(!store.busy && store.message.contains("Confirm trusted-network access"))
+    store.settings.port = "11537"
+    store.start(approvedEndpoint: endpoint)
+    expect(!store.busy && store.message.contains("endpoint changed"))
+    store.settings.port = settings.port
+    store.start(approvedEndpoint: endpoint)
+    expect(!store.busy && store.activeEndpoint == nil && store.message.contains(endpoint.baseURL))
+    expect(store.message.contains("Set up the MLX runtime first"))
+
+    let python = URL(fileURLWithPath: local.python)
+    try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
+    func writeFakeRuntime(_ script: String) throws {
+      try Data(("#!/bin/bash\n" + script + "\n").utf8).write(to: python)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: python.path)
+    }
+    try writeFakeRuntime(#"""
+      [[ "$4 $5 $6 $7 $8 ${13}" == "serve --port 11536 --bind-ip 192.0.2.7 --allow-non-loopback" ]] || exit 12
+      printf 'OKBRAINCC_LOCAL_AI_READY http://192.0.2.7:11536/v1\n'
+      exec /bin/sleep 10
+      """#)
+    let command = try local.serve(settings: settings, approvedEndpoint: endpoint)
+    expect(command.arguments.contains("--allow-non-loopback"))
+    store.start(approvedEndpoint: endpoint)
+    expectEqual(store.activeEndpoint, endpoint)
+    expect(store.message.contains(endpoint.baseURL))
+    let serving = await waitUntil(seconds: 3) { store.activity == .serving }
+    expect(serving && store.message.contains(endpoint.baseURL))
+    store.stop()
+    let stopped = await waitUntil { !store.busy }
+    expect(stopped && store.activeEndpoint == nil && store.message.contains(endpoint.baseURL))
+
+    try writeFakeRuntime("echo 'Could not bind \(endpoint.baseURL): address not available' >&2; exit 1")
+    store.start(approvedEndpoint: endpoint)
+    let failed = await waitUntil { !store.busy }
+    expect(failed && store.activeEndpoint == nil && store.message.contains(endpoint.baseURL))
+    expect(store.logs.contains("address not available"))
+
+    try writeFakeRuntime("echo 'OKBRAINCC_LOCAL_AI_READY http://127.0.0.1:11536/v1'; exec /bin/sleep 10")
+    store.start(approvedEndpoint: endpoint)
+    let mismatched = await waitUntil(seconds: 3) { !store.busy }
+    expect(mismatched && store.activeEndpoint == nil && store.logs.contains("Unexpected listener endpoint"))
+
+    try Data(#"{"port":"11536","modelID":"test","bindIP":null}"#.utf8).write(to: local.settingsURL)
+    expect((try? local.load()) == nil)
+    let malformed = LocalAIStore(local: local)
+    expect((try? malformed.settings.endpoint.get()) == nil)
   }
 
   private static func makeTempRoot() throws -> URL {
