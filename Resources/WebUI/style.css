@@ -94,9 +94,31 @@ code { font: inherit; color: var(--bright); overflow-wrap: anywhere; }
 
 .topbar-meta {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   flex: none;
+}
+
+.topbar-meta .badge,
+.topbar-meta .icon-btn {
+  height: 32px;
+  min-height: 32px;
+}
+
+.topbar-meta .badge {
+  padding: 0 11px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.topbar-meta .icon-btn {
+  width: 32px;
+  flex: none;
+}
+
+.topbar-meta .icon-btn svg {
+  width: 15px;
+  height: 15px;
 }
 
 /* Shell: Sidebar + Main */
@@ -756,6 +778,7 @@ input[readonly] {
 }
 
 @media (max-width: 600px) {
+  .topbar { flex-wrap: wrap; align-items: center; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
   .facts { grid-template-columns: 1fr; gap: 2px; }
   .facts dd { margin-bottom: 8px; }
