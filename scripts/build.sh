@@ -52,6 +52,7 @@ cp "$BUILD_BINARY" "$APP_BINARY"
 chmod +x "$APP_BINARY"
 cp -R "$BACKUP_AGENT_SOURCE" "$APP_RESOURCES/BackupAgent"
 cp -R "$ROOT_DIR/scripts/deploy/LocalAI" "$APP_RESOURCES/LocalAI"
+cp -R "$ROOT_DIR/Resources/WebUI" "$APP_RESOURCES/WebUI"
 mkdir -p "$ROOT_DIR/.build/clang-module-cache"
 /usr/bin/swift -module-cache-path "$ROOT_DIR/.build/clang-module-cache" "$ROOT_DIR/scripts/generate_app_icon.swift" "$APP_ICON" "$MENU_BAR_SYMBOL"
 

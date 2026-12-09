@@ -65,10 +65,14 @@ verify_bundle() {
   for script in setup.sh local_ai.py; do
     cmp "$ROOT_DIR/scripts/deploy/LocalAI/$script" "$app_bundle/Contents/Resources/LocalAI/$script"
   done
+  for asset in index.html style.css app.js assets/jetbrains-mono.woff2; do
+    cmp "$ROOT_DIR/Resources/WebUI/$asset" "$app_bundle/Contents/Resources/WebUI/$asset"
+  done
   /usr/bin/plutil -lint "$info_plist" >/dev/null
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$info_plist")" = "$app_name"
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info_plist")" = "$bundle_id"
   test "$(/usr/libexec/PlistBuddy -c 'Print :AppEnvironment' "$info_plist")" = "${3:-}"
+  test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$info_plist")" = "true"
 }
 
 section "Swift package build"
@@ -106,6 +110,9 @@ swiftc -module-cache-path "$CLANG_MODULE_CACHE_PATH" \
 
 section "DB maintenance verification"
 bash "$ROOT_DIR/scripts/test-db-maintenance.sh"
+
+section "Web server & loopback security verification"
+/usr/bin/python3 "$ROOT_DIR/scripts/test-web-server.py" "$(swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)/$APP_BASENAME"
 
 section "Shell syntax checks"
 while IFS= read -r script; do

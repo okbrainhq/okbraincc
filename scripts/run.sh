@@ -30,9 +30,11 @@ MODE="${MODE:-run}"
 if [[ "$ENV" == "dev" ]]; then
   APP_NAME="${APP_BASENAME}-Dev"
   BUNDLE_ID="$BUNDLE_ID_DEV"
+  APP_URL="http://127.0.0.1:4772/"
 else
   APP_NAME="$APP_BASENAME"
   BUNDLE_ID="$BUNDLE_ID_PROD"
+  APP_URL="http://127.0.0.1:4771/"
 fi
 
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
@@ -44,10 +46,12 @@ pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 
 open_app() {
   /usr/bin/open -n "$APP_BUNDLE"
+  echo "Launched $APP_NAME (menu bar app) — Control Center: $APP_URL"
 }
 
 open_mock_app() {
   /usr/bin/open -n "$APP_BUNDLE" --args --mock-backups
+  echo "Launched $APP_NAME in mock mode (menu bar app) — Control Center: $APP_URL"
 }
 
 case "$MODE" in
