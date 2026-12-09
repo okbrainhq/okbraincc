@@ -9,7 +9,7 @@ guard arguments.count >= 2 else {
 }
 
 let outputURL = URL(fileURLWithPath: arguments[1])
-let symbolName = arguments.count >= 3 ? arguments[2] : "brain.head.profile"
+let symbolName = arguments.count >= 3 ? arguments[2] : "server.rack"
 let fileManager = FileManager.default
 let iconsetURL = outputURL.deletingPathExtension().appendingPathExtension("iconset")
 
@@ -42,7 +42,7 @@ func drawIcon(size pixels: CGFloat) throws -> NSImage {
   defer { image.unlockFocus() }
 
   let rect = NSRect(x: 0, y: 0, width: pixels, height: pixels)
-  NSColor(red: 0.10, green: 0.12, blue: 0.13, alpha: 1).setFill()
+  NSColor(red: 0.10, green: 0.10, blue: 0.10, alpha: 1).setFill()
   NSBezierPath(roundedRect: rect, xRadius: pixels * 0.22, yRadius: pixels * 0.22).fill()
 
   let symbolConfiguration = NSImage.SymbolConfiguration(pointSize: pixels * 0.58, weight: .regular)

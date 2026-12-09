@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#191919">
+  <meta name="color-scheme" content="dark">
+  <meta name="okbraincc-token" content="__OKBRAINCC_TOKEN__">
+  <title>OkBrainCC — Control Center</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="app-name" id="app-brand-name">okbraincc</div>
+        <h1 id="page-title">Control Center</h1>
+      </div>
+
+      <div class="topbar-meta">
+        <span class="badge" id="env-pill" data-tone="muted"><i></i><span id="env-pill-text">local</span></span>
+        <button type="button" class="icon-btn refresh" id="global-refresh" aria-label="Refresh status" title="Refresh status">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="side-label">sections</div>
+        <nav class="nav-list" aria-label="Control center sections">
+          <a href="#start-okrun" class="nav-item" data-nav="start-okrun">
+            <span class="nav-name">Start OKRun</span>
+            <i class="status-sq" data-nav-dot="start-okrun" data-tone="muted"></i>
+          </a>
+          <a href="#okproxy" class="nav-item" data-nav="okproxy">
+            <span class="nav-name">OKProxy Client</span>
+            <i class="status-sq" data-nav-dot="okproxy" data-tone="muted"></i>
+          </a>
+          <a href="#local-switch" class="nav-item" data-nav="local-switch">
+            <span class="nav-name">OKRun Local Switch</span>
+            <i class="status-sq" data-nav-dot="local-switch" data-tone="muted"></i>
+          </a>
+          <a href="#backup-prodbox" class="nav-item" data-nav="backup-prodbox">
+            <span class="nav-name">Backup: Prodbox</span>
+            <i class="status-sq" data-nav-dot="backup-prodbox" data-tone="muted"></i>
+          </a>
+          <a href="#backup-sandbox" class="nav-item" data-nav="backup-sandbox">
+            <span class="nav-name">Backup: Sandbox</span>
+            <i class="status-sq" data-nav-dot="backup-sandbox" data-tone="muted"></i>
+          </a>
+          <a href="#db-maintenance" class="nav-item" data-nav="db-maintenance">
+            <span class="nav-name">DB Maintenance</span>
+            <i class="status-sq" data-nav-dot="db-maintenance" data-tone="muted"></i>
+          </a>
+          <a href="#local-ai" class="nav-item" data-nav="local-ai">
+            <span class="nav-name">Local AI</span>
+            <i class="status-sq" data-nav-dot="local-ai" data-tone="muted"></i>
+          </a>
+        </nav>
+
+        <div class="side-foot">
+          <div class="side-kv"><span>listen</span><code id="side-address">127.0.0.1</code></div>
+          <div class="side-kv"><span>mode</span><code id="side-mode">prod</code></div>
+        </div>
+      </aside>
+
+      <main id="main" tabindex="-1">
+        <div id="shutdown-banner" class="callout" data-tone="amber" hidden>
+          <strong id="shutdown-banner-text">Stopping services…</strong>
+        </div>
+
+        <!-- 1. Start OKRun -->
+        <section class="panel" data-panel="start-okrun">
+          <div class="sec-head">
+            <div>
+              <div class="sec-sub">launcher</div>
+              <h2>Start OKRun</h2>
+              <p>Launch OkrunVM manually or automatically when OkBrainCC starts.</p>
+            </div>
+            <span class="badge" id="okrun-badge" data-tone="muted"><i></i><span id="okrun-badge-text">Idle</span></span>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <strong>OkrunVM Application</strong>
+              <button type="button" class="btn primary" id="okrun-start-btn">Start Now</button>
+            </div>
+            <div class="panel-body stack">
+              <label class="check-row">
+                <input type="checkbox" id="okrun-autorun">
+                <span>Run OkrunVM when OkBrainCC starts</span>
+              </label>
+
+              <div class="field">
+                <label for="okrun-path">Application path</label>
+                <div class="input-row">
+                  <input type="text" id="okrun-path" spellcheck="false" autocomplete="off" placeholder="/Applications/OkrunVM.app">
+                  <button type="button" class="btn" id="okrun-choose-btn">Choose…</button>
+                  <button type="button" class="btn" id="okrun-save-btn">Save</button>
+                  <button type="button" class="btn" id="okrun-reset-btn" title="Reset to default path">Reset</button>
+                </div>
+                <small id="okrun-status-note" class="muted"></small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. OKProxy Client -->
+        <section class="panel" data-panel="okproxy" hidden>
+          <div class="sec-head">
+            <div>
+              <div class="sec-sub">tunnel client</div>
+              <h2>OKProxy Client</h2>
+              <p>Run the OKProxy client from a cloned local checkout.</p>
+            </div>
+            <div class="badge-group">
+              <span class="badge" id="okproxy-status-badge" data-tone="muted"><i></i><span id="okproxy-status-text">Disabled</span></span>
+              <span class="badge" id="okproxy-node-badge" data-tone="muted"><i></i><span id="okproxy-node-text">Node.js</span></span>
+              <span class="badge" id="okproxy-install-badge" data-tone="muted"><i></i><span id="okproxy-install-text">Not installed</span></span>
+            </div>
+          </div>
+
+          <div class="callout" id="okproxy-node-warning" data-tone="amber" hidden>
+            <div class="split">
+              <div>
+                <strong id="okproxy-node-warn-title">Node.js Missing</strong>
+                <p id="okproxy-node-warn-msg"></p>
+                <small>Download and install Node.js first. Setup, host fields, certificate paths, and start controls stay disabled until Node.js is ready.</small>
+              </div>
+              <button type="button" class="btn primary" id="okproxy-install-node-btn">Download &amp; Install Node.js</button>
+            </div>
+          </div>
+
+          <div class="callout" id="okproxy-error-banner" data-tone="red" hidden>
+            <strong id="okproxy-error-text"></strong>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <strong>Client Controls</strong>
+              <div class="btn-group">
+                <button type="button" class="btn primary" id="okproxy-start-btn">Start Now</button>
+                <button type="button" class="btn danger" id="okproxy-stop-btn" hidden>Stop</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <label class="check-row">
+                <input type="checkbox" id="okproxy-enabled">
+                <span>
+                  <strong>Auto Start OKProxy Client</strong>
+                  <small class="block muted">Starts automatically when OkBrainCC opens. Turning it off stops the current client.</small>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <details class="card disclosure" id="okproxy-setup-details" open>
+            <summary>Download &amp; Setup</summary>
+            <div class="panel-body stack">
+              <dl class="facts">
+                <dt>Repository</dt><dd><code id="okproxy-repo-url"></code></dd>
+                <dt>Cloned location</dt><dd><code id="okproxy-install-path"></code></dd>
+                <dt>Node.js</dt><dd id="okproxy-node-detail"></dd>
+              </dl>
+              <div class="actions">
+                <button type="button" class="btn primary" id="okproxy-setup-btn">Download &amp; Set Up</button>
+                <button type="button" class="btn" id="okproxy-update-node-btn">Update Node.js</button>
+                <button type="button" class="btn" id="okproxy-refresh-btn">Refresh</button>
+                <button type="button" class="btn" id="okproxy-open-install-btn">Open Folder</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="card disclosure" id="okproxy-config-details" open>
+            <summary>Client Configuration</summary>
+            <form class="panel-body stack" id="okproxy-config-form">
+              <p class="muted" id="okproxy-config-note" hidden></p>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="okproxy-server-host">Server host</label>
+                  <input type="text" id="okproxy-server-host" spellcheck="false" placeholder="example.com:9443">
+                </div>
+                <div class="field">
+                  <label for="okproxy-target-host">Target host</label>
+                  <input type="text" id="okproxy-target-host" spellcheck="false" placeholder="localhost:3000">
+                </div>
+              </div>
+
+              <label class="check-row">
+                <input type="checkbox" id="okproxy-multipath">
+                <span>
+                  <strong>Enable multipath</strong>
+                  <small class="block muted">Turn this off to start the OKProxy client without the --multipath flag.</small>
+                </span>
+              </label>
+
+              <div class="field">
+                <label for="okproxy-cert">Client certificate</label>
+                <div class="input-row">
+                  <input type="text" id="okproxy-cert" spellcheck="false" placeholder="/path/to/client-cert.pem">
+                  <button type="button" class="btn" data-pick-file="okproxy-cert">Choose…</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="okproxy-key">Client private key</label>
+                <div class="input-row">
+                  <input type="text" id="okproxy-key" spellcheck="false" placeholder="/path/to/client-key.pem">
+                  <button type="button" class="btn" data-pick-file="okproxy-key">Choose…</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="okproxy-ca">CA certificate</label>
+                <div class="input-row">
+                  <input type="text" id="okproxy-ca" spellcheck="false" placeholder="/path/to/ca-cert.pem">
+                  <button type="button" class="btn" data-pick-file="okproxy-ca">Choose…</button>
+                </div>
+              </div>
+
+              <div class="actions">
+                <button type="submit" class="btn primary" id="okproxy-save-btn">Save Configuration</button>
+                <small class="muted">Requires client-cert.pem, client-key.pem, and ca-cert.pem.</small>
+              </div>
+            </form>
+          </details>
+
+          <div class="card">
+            <div class="panel-head">
+              <div>
+                <strong>Latest 100 Log Lines</strong>
+                <small class="block muted" id="okproxy-log-path"></small>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn" id="okproxy-log-refresh-btn">Refresh</button>
+                <button type="button" class="btn" id="okproxy-open-logs-btn">Open Logs</button>
+                <button type="button" class="btn" data-copy-from="okproxy-logs">Copy</button>
+              </div>
+            </div>
+            <pre class="console" id="okproxy-logs">No OKProxy logs yet.</pre>
+          </div>
+
+          <div class="card" id="okproxy-op-card" hidden>
+            <div class="panel-head">
+              <strong>Setup / Update Output</strong>
+              <button type="button" class="btn" data-copy-from="okproxy-op-output">Copy</button>
+            </div>
+            <pre class="console compact" id="okproxy-op-output"></pre>
+          </div>
+        </section>
+
+        <!-- 3. OKRun Local Switch -->
+        <section class="panel" data-panel="local-switch" hidden>
+          <div class="sec-head">
+            <div>
+              <div class="sec-sub">local tcp switch</div>
+              <h2>OKRun Local Switch</h2>
+              <p>Run OkRun's web-switch locally as a plain TCP Local Switch. No PEM files required.</p>
+            </div>
+            <div class="badge-group">
+              <span class="badge" id="switch-status-badge" data-tone="muted"><i></i><span id="switch-status-text">Disabled</span></span>
+              <span class="badge" id="switch-node-badge" data-tone="muted"><i></i><span id="switch-node-text">Node.js</span></span>
+              <span class="badge" id="switch-install-badge" data-tone="muted"><i></i><span id="switch-install-text">Not installed</span></span>
+            </div>
+          </div>
+
+          <div class="callout" id="switch-node-warning" data-tone="amber" hidden>
+            <div class="split">
+              <div>
+                <strong id="switch-node-warn-title">Node.js Missing</strong>
+                <p id="switch-node-warn-msg"></p>
+                <small>Download and install Node.js first. Setup, switch fields, and start controls stay disabled until Node.js is ready.</small>
+              </div>
+              <button type="button" class="btn primary" id="switch-install-node-btn">Download &amp; Install Node.js</button>
+            </div>
+          </div>
+
+          <div class="callout" id="switch-error-banner" data-tone="red" hidden>
+            <strong id="switch-error-text"></strong>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <strong>Switch Controls</strong>
+              <div class="btn-group">
+                <button type="button" class="btn primary" id="switch-start-btn">Start Now</button>
+                <button type="button" class="btn danger" id="switch-stop-btn" hidden>Stop</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <label class="check-row">
+                <input type="checkbox" id="switch-enabled">
+                <span>
+                  <strong>Auto Start OKRun Local Switch</strong>
+                  <small class="block muted">Starts automatically when OkBrainCC opens. Turning it off stops the current switch.</small>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <details class="card disclosure" id="switch-setup-details" open>
+            <summary>Download &amp; Setup</summary>
+            <div class="panel-body stack">
+              <dl class="facts">
+                <dt>Repository</dt><dd><code id="switch-repo-url"></code></dd>
+                <dt>Component</dt><dd><code id="switch-source-url"></code></dd>
+                <dt>Cloned location</dt><dd><code id="switch-install-path"></code></dd>
+                <dt>Node.js</dt><dd id="switch-node-detail"></dd>
+              </dl>
+              <div class="actions">
+                <button type="button" class="btn primary" id="switch-setup-btn">Download &amp; Set Up</button>
+                <button type="button" class="btn" id="switch-update-node-btn">Update Node.js</button>
+                <button type="button" class="btn" id="switch-refresh-btn">Refresh</button>
+                <button type="button" class="btn" id="switch-open-install-btn">Open Folder</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="card disclosure" id="switch-config-details" open>
+            <summary>Switch Configuration</summary>
+            <form class="panel-body stack" id="switch-config-form">
+              <p class="muted" id="switch-config-note" hidden></p>
+              <div class="grid-3">
+                <div class="field">
+                  <label for="switch-host">Host</label>
+                  <input type="text" id="switch-host" spellcheck="false" placeholder="127.0.0.1">
+                </div>
+                <div class="field">
+                  <label for="switch-port">Port</label>
+                  <input type="text" id="switch-port" spellcheck="false" placeholder="9444">
+                </div>
+                <div class="field">
+                  <label for="switch-status-port">Status port</label>
+                  <input type="text" id="switch-status-port" spellcheck="false" placeholder="8080">
+                </div>
+              </div>
+              <div class="actions">
+                <button type="submit" class="btn primary" id="switch-save-btn">Save Configuration</button>
+                <small class="muted">Local Switch disables TLS and only needs host, port, and status port.</small>
+              </div>
+            </form>
+          </details>
+
+          <div class="card">
+            <div class="panel-head">
+              <div>
+                <strong>Latest 100 Log Lines</strong>
+                <small class="block muted" id="switch-log-path"></small>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn" id="switch-log-refresh-btn">Refresh</button>
+                <button type="button" class="btn" id="switch-open-logs-btn">Open Logs</button>
+                <button type="button" class="btn" data-copy-from="switch-logs">Copy</button>
+              </div>
+            </div>
+            <pre class="console" id="switch-logs">No OKRun Local Switch logs yet.</pre>
+          </div>
+
+          <div class="card" id="switch-op-card" hidden>
+            <div class="panel-head">
+              <strong>Setup / Update Output</strong>
+              <button type="button" class="btn" data-copy-from="switch-op-output">Copy</button>
+            </div>
+            <pre class="console compact" id="switch-op-output"></pre>
+          </div>
+        </section>
+
+        <!-- 4. Backup: Prodbox -->
+        <section class="panel" data-panel="backup-prodbox" hidden>
+          <div id="backup-root-prodbox"></div>
+        </section>
+
+        <!-- 5. Backup: Sandbox -->
+        <section class="panel" data-panel="backup-sandbox" hidden>
+          <div id="backup-root-prodboxSandbox"></div>
+        </section>
+
+        <!-- 6. DB Maintenance -->
+        <section class="panel" data-panel="db-maintenance" hidden>
+          <div class="sec-head">
+            <div>
+              <div class="sec-sub">sqlite retention</div>
+              <h2>DB Maintenance</h2>
+              <p id="db-subtitle">Loading…</p>
+            </div>
+            <span class="badge" id="db-status-badge" data-tone="muted"><i></i><span id="db-status-text">Idle</span></span>
+          </div>
+
+          <div class="callout" id="db-persistence-error" data-tone="red" hidden>
+            <strong id="db-persistence-error-text"></strong>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="actions">
+              <button type="button" class="btn" id="db-settings-btn">Settings</button>
+              <button type="button" class="btn primary" id="db-cleanup-btn">Start Manually</button>
+              <button type="button" class="btn" id="db-vacuum-btn">Vacuum</button>
+              <button type="button" class="btn" id="db-refresh-btn">Refresh</button>
+            </div>
+            <small class="muted" id="db-policy-summary"></small>
+          </div>
+
+          <div class="split-view">
+            <div class="card list-card">
+              <div class="panel-head"><strong>Maintenance Runs</strong></div>
+              <div class="item-list" id="db-run-list"></div>
+            </div>
+
+            <div class="card detail-card" id="db-run-detail">
+              <div class="empty">
+                <strong>No Maintenance Runs</strong>
+                <p>Start manually or enable daily maintenance in Settings. Run details and logs appear here.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. Local AI -->
+        <section class="panel" data-panel="local-ai" hidden>
+          <div class="sec-head">
+            <div>
+              <div class="sec-sub">mlx inference</div>
+              <h2>Local AI</h2>
+              <p>Run one text chat model on Apple silicon using Apple's open-source MLX framework.</p>
+            </div>
+            <span class="badge" id="ai-status-badge" data-tone="muted"><i></i><span id="ai-status-text">Stopped</span></span>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <div>
+                <strong>Local Server</strong>
+                <small class="block muted" id="ai-status-message">Set up the runtime, then choose a chat model.</small>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn primary" id="ai-start-btn">Start Server</button>
+                <button type="button" class="btn danger" id="ai-stop-btn" hidden>Stop Server</button>
+              </div>
+            </div>
+            <div class="panel-body stack">
+              <div id="ai-endpoint-box" hidden>
+                <div class="field">
+                  <label>API Base URL</label>
+                  <div class="input-row">
+                    <input type="text" id="ai-endpoint-url" readonly>
+                    <button type="button" class="btn" id="ai-copy-url-btn">Copy URL</button>
+                  </div>
+                </div>
+                <small class="muted block" id="ai-loopback-note" hidden>Only clients on this Mac can connect.</small>
+                <div class="callout mt-sm" id="ai-network-warn" data-tone="amber" hidden></div>
+              </div>
+              <div class="callout" id="ai-endpoint-error" data-tone="red" hidden></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <div>
+                <strong>Server Console</strong>
+                <small class="block muted" id="ai-console-note">Recent output stays here until you quit the app.</small>
+              </div>
+              <div class="actions">
+                <label class="inline-check">
+                  <input type="checkbox" id="ai-console-follow" checked>
+                  <span>Follow</span>
+                </label>
+                <button type="button" class="btn" id="ai-console-copy-btn">Copy Output</button>
+              </div>
+            </div>
+            <pre class="console" id="ai-server-console">Start the server to see activity here.</pre>
+          </div>
+
+          <div class="card">
+            <div class="panel-head">
+              <strong>Configuration</strong>
+              <button type="button" class="btn" id="ai-check-btn">Check Runtime</button>
+            </div>
+            <div class="panel-body stack">
+              <details class="sub-disclosure" id="ai-runtime-details" open>
+                <summary id="ai-runtime-summary">Runtime · MLX</summary>
+                <div class="sub-body stack">
+                  <p class="muted">Run text models using Apple's open-source MLX framework, not Apple Intelligence.</p>
+                  <div class="actions">
+                    <button type="button" class="btn primary" id="ai-setup-btn">Set Up MLX</button>
+                    <button type="button" class="btn danger" id="ai-cancel-setup-btn" hidden>Cancel Setup</button>
+                    <a class="link" href="https://github.com/ml-explore/mlx-lm" target="_blank" rel="noopener">MLX LM project</a>
+                  </div>
+                  <small class="muted" id="ai-mlx-note"></small>
+                  <div class="callout" id="ai-setup-failure" data-tone="red" hidden>
+                    <strong id="ai-setup-failure-step"></strong>
+                    <p id="ai-setup-failure-reason"></p>
+                  </div>
+                  <div id="ai-setup-console-wrap" hidden>
+                    <div class="split mb-xs">
+                      <strong>Setup Console</strong>
+                      <button type="button" class="btn" data-copy-from="ai-setup-console">Copy Output</button>
+                    </div>
+                    <pre class="console compact" id="ai-setup-console"></pre>
+                  </div>
+                </div>
+              </details>
+
+              <details class="sub-disclosure" id="ai-model-details" open>
+                <summary id="ai-model-summary">Chat Model</summary>
+                <div class="sub-body stack">
+                  <div class="actions">
+                    <button type="button" class="btn primary" id="ai-download-btn">Download Qwen3 0.6B (4-bit)</button>
+                    <button type="button" class="btn" id="ai-choose-model-btn">Choose MLX Folder…</button>
+                    <a class="link" id="ai-model-link" href="https://huggingface.co/mlx-community/Qwen3-0.6B-4bit" target="_blank" rel="noopener">Model card (~350 MB)</a>
+                  </div>
+                  <div class="field">
+                    <label for="ai-model-path">Model folder</label>
+                    <input type="text" id="ai-model-path" spellcheck="false" placeholder="Not selected">
+                  </div>
+                  <div class="field">
+                    <label for="ai-model-id">API Model ID</label>
+                    <div class="input-row">
+                      <input type="text" id="ai-model-id" spellcheck="false" placeholder="qwen3:0.6b">
+                      <button type="button" class="btn" id="ai-save-model-btn">Save</button>
+                    </div>
+                  </div>
+                  <small class="muted">Use a trusted MLX LM text-chat model, not a GGUF file or embedding model.</small>
+                </div>
+              </details>
+
+              <details class="sub-disclosure" id="ai-network-details">
+                <summary>Network · Bind IP &amp; Port</summary>
+                <form class="sub-body stack" id="ai-network-form">
+                  <div class="grid-2">
+                    <div class="field">
+                      <label for="ai-bind-ip">Bind IP</label>
+                      <input type="text" id="ai-bind-ip" spellcheck="false" placeholder="127.0.0.1">
+                    </div>
+                    <div class="field">
+                      <label for="ai-port">Port</label>
+                      <input type="text" id="ai-port" spellcheck="false" placeholder="11535">
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button type="submit" class="btn primary" id="ai-save-network-btn">Save Network</button>
+                    <small class="muted">Single numeric IPv4 or unscoped IPv6 (e.g. 127.0.0.1 or ::1). Non-loopback requires confirmation.</small>
+                  </div>
+                </form>
+              </details>
+            </div>
+          </div>
+
+          <details class="card disclosure" id="ai-diag-details" hidden>
+            <summary>Runtime &amp; Download Diagnostics</summary>
+            <pre class="console compact" id="ai-diag-logs"></pre>
+          </details>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Family Calendar-style Modal Sheet -->
+  <div class="sheet-wrap" id="sheet" hidden>
+    <div class="sheet-backdrop" data-close-sheet></div>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <button type="button" class="icon-btn sheet-close" data-close-sheet aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+      <div class="sh-head">
+        <div class="sh-tag" id="sheet-tag"></div>
+        <h2 id="sheet-title"></h2>
+      </div>
+      <div class="sh-body" id="sheet-body"></div>
+      <div class="sh-foot" id="sheet-foot"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -11,7 +11,7 @@ DIST_DIR="$ROOT_DIR/dist"
 SWIFTPM_CACHE="$ROOT_DIR/.build/swiftpm-cache"
 SWIFTPM_FLAGS=(--disable-sandbox --cache-path "$SWIFTPM_CACHE")
 BACKUP_AGENT_SOURCE="$ROOT_DIR/scripts/deploy/BackupAgent"
-MENU_BAR_SYMBOL="brain.head.profile"
+APP_ICON_SYMBOL="server.rack"
 
 ENV="dev"
 for arg in "$@"; do
@@ -52,8 +52,9 @@ cp "$BUILD_BINARY" "$APP_BINARY"
 chmod +x "$APP_BINARY"
 cp -R "$BACKUP_AGENT_SOURCE" "$APP_RESOURCES/BackupAgent"
 cp -R "$ROOT_DIR/scripts/deploy/LocalAI" "$APP_RESOURCES/LocalAI"
+cp -R "$ROOT_DIR/Resources/WebUI" "$APP_RESOURCES/WebUI"
 mkdir -p "$ROOT_DIR/.build/clang-module-cache"
-/usr/bin/swift -module-cache-path "$ROOT_DIR/.build/clang-module-cache" "$ROOT_DIR/scripts/generate_app_icon.swift" "$APP_ICON" "$MENU_BAR_SYMBOL"
+/usr/bin/swift -module-cache-path "$ROOT_DIR/.build/clang-module-cache" "$ROOT_DIR/scripts/generate_app_icon.swift" "$APP_ICON" "$APP_ICON_SYMBOL"
 
 cp "$PLIST" "$INFO_PLIST"
 

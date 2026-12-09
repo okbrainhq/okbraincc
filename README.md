@@ -1,6 +1,11 @@
 # OkBrainCC
 
-macOS SwiftUI utility app for OKBrain workflows.
+macOS menu bar app (`LSUIElement`) for OKBrain workflows, serving its Control Center web UI from an embedded `127.0.0.1` loopback HTTP server.
+
+- **Prod Control Center:** `http://127.0.0.1:4771/`
+- **Dev Control Center:** `http://127.0.0.1:4772/`
+- Override the loopback port with `--port <PORT>` or `OKBRAINCC_PORT`.
+- Use the menu bar icon (`OkBrainCC`) to open the Control Center in your browser, jump to a section, copy the URL, or quit cleanly.
 
 ## OKProxy Client
 
