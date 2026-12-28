@@ -44,13 +44,11 @@
     localAI: false
   };
 
-  const backupSelection = {
-    prodbox: { itemId: null, restoreOptionId: "full", detail: null, loadingItem: null },
-    prodboxSandbox: { itemId: null, restoreOptionId: "full", detail: null, loadingItem: null }
-  };
+  const backupSelection = {};
 
   let selectedDBRunId = null;
   let dbRunLogCache = {};
+  let sheetOnClose = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -167,7 +165,13 @@
 
   // MARK: - Modal Sheet
 
-  function openSheet({ tag = "", title = "", bodyEl, buttons = [] }) {
+  function openSheet({ tag = "", title = "", bodyEl, buttons = [], onClose = null }) {
+    if (sheetOnClose) {
+      const prevClose = sheetOnClose;
+      sheetOnClose = null;
+      prevClose();
+    }
+    sheetOnClose = onClose;
     $("sheet-tag").textContent = tag;
     $("sheet-title").textContent = title;
     const body = $("sheet-body");
@@ -181,6 +185,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `btn${b.variant ? " " + b.variant : ""}`;
+      if (b.id) btn.id = b.id;
       btn.textContent = b.label;
       btn.addEventListener("click", () => b.onClick && b.onClick(btn));
       foot.appendChild(btn);
@@ -190,6 +195,11 @@
   }
 
   function closeSheet() {
+    if (sheetOnClose) {
+      const prevClose = sheetOnClose;
+      sheetOnClose = null;
+      prevClose();
+    }
     $("sheet").hidden = true;
     $("sheet-body").innerHTML = "";
     $("sheet-foot").innerHTML = "";
@@ -540,15 +550,34 @@
 
   // MARK: - 4 & 5. Backup Systems (Prodbox & Sandbox)
 
+  function backupLocation(b) {
+    return `<strong>${b.storageType === "okdisk" ? "OkDisk" : "Local Disk"}</strong> · <code>${esc(b.backupDirectoryPath)}</code>`;
+  }
+
   function renderBackupSystem(systemId) {
     const root = $(`backup-root-${systemId}`);
     const b = state.backups[systemId];
     if (!root || !b) return;
 
-    const sel = backupSelection[systemId];
+    const remote = b.storageType === "okdisk";
+    const errors = b.status?.recentErrors || [];
+    // Snapshot IDs can recur on another disk. Never reuse a previous location's details.
+    const locationKey = `${b.storageType || "local"}|${b.backupDirectoryPath || ""}`;
+    let sel = backupSelection[systemId];
+    if (!sel || sel.locationKey !== locationKey) {
+      sel = backupSelection[systemId] = {
+        locationKey,
+        itemId: null,
+        restoreOptionId: "full",
+        detail: null,
+        detailError: null,
+        loadingItem: null
+      };
+    }
     if (!sel.itemId || !b.items.some((i) => i.id === sel.itemId)) {
       sel.itemId = b.items[0]?.id || null;
       sel.detail = null;
+      sel.detailError = null;
     }
     const selectedItem = b.items.find((i) => i.id === sel.itemId) || null;
     const statusLabel = b.status.loaded
@@ -561,7 +590,9 @@
     const listHTML = b.isLoading && b.items.length === 0
       ? `<div class="empty"><strong>Loading…</strong><p>Reading backup snapshots.</p></div>`
       : b.items.length === 0
-        ? `<div class="empty"><strong>No Backups</strong><p>Run a backup to create your first snapshot.</p></div>`
+        ? (remote && errors.length
+          ? `<div class="empty"><strong>No snapshots available</strong><p>Check OkDisk and refresh.</p></div>`
+          : `<div class="empty"><strong>No Backups</strong><p>Run a backup to create your first snapshot.</p></div>`)
         : b.items.map((item) => `
             <button type="button" class="item" data-backup-select="${esc(systemId)}" data-item-id="${esc(item.id)}"
               data-tone="${toneForBackupRunStatus(item.status)}" aria-selected="${item.id === sel.itemId}">
@@ -577,15 +608,16 @@
     if (!selectedItem) {
       detailHTML = b.isLoading
         ? `<div class="empty"><strong>Loading backup details…</strong></div>`
-        : `<div class="empty"><strong>No Backups</strong><p>Select a backup or run a new backup.</p></div>`;
+        : `<div class="empty"><strong>No snapshot selected</strong><p>Select a backup to see details.</p></div>`;
     } else {
       const detail = sel.detail && sel.detail.itemId === selectedItem.id ? sel.detail : null;
       const comps = detail?.components || [];
-      const logText = detail ? (detail.log || "No logs found.") : "Loading logs…";
+      const detailError = sel.detailError?.itemId === selectedItem.id ? sel.detailError.message : "";
+      const logText = detail ? (detail.log || "No logs found.") : (detailError ? "Logs unavailable." : "Loading logs…");
 
       const restoreControls = selectedItem.canRestore ? `
         <div class="actions">
-          <select class="backup-restore-select" data-backup-scope="${esc(systemId)}">
+          <select class="backup-restore-select" aria-label="Restore scope" data-backup-scope="${esc(systemId)}">
             ${b.restoreOptions.map((o) => `<option value="${esc(o.id)}"${o.id === sel.restoreOptionId ? " selected" : ""}>${esc(o.title)}</option>`).join("")}
           </select>
           <button type="button" class="btn danger" data-backup-restore="${esc(systemId)}" ${b.isRunning ? "disabled" : ""}>Restore</button>
@@ -616,7 +648,8 @@
           ${restoreControls}
         </div>
         <div class="panel-body stack">
-          ${compsBlock}
+          ${selectedItem.canRestore ? `<small>Restore source: ${backupLocation(b)}</small>` : ""}
+          ${detailError ? `<div class="callout backup-error" data-tone="red">${esc(detailError)}</div>` : compsBlock}
           <div class="stack">
             <div class="split">
               <strong class="subhead">Logs</strong>
@@ -649,12 +682,15 @@
           <div class="actions">
             <button type="button" class="btn primary" data-backup-run="${esc(systemId)}" ${b.isRunning ? "disabled" : ""}>Run Backup</button>
             ${b.isRunning ? `<button type="button" class="btn danger" data-backup-stop="${esc(systemId)}">Stop</button>` : ""}
-            <button type="button" class="btn" data-open-dir="${esc(openDirTarget)}">Open Folder</button>
+            ${remote ? "" : `<button type="button" class="btn" data-open-dir="${esc(openDirTarget)}">Open Folder</button>`}
             <button type="button" class="btn" data-backup-settings="${esc(systemId)}">Settings</button>
             <button type="button" class="btn" data-backup-refresh="${esc(systemId)}">Refresh</button>
           </div>
-          <small class="muted"><code>${esc(b.backupDirectoryPath)}</code></small>
+          <small class="muted">Storage: ${backupLocation(b)}</small>
         </div>
+        ${errors.length ? `<div class="callout backup-error" data-tone="red">
+          <strong>Recent errors</strong>${errors.map((msg) => `<p>${esc(msg)}</p>`).join("")}
+        </div>` : ""}
 
         <div class="split-view">
           <div class="card list-card">
@@ -689,12 +725,16 @@
     try {
       const qs = new URLSearchParams({ itemId: item.id, date: item.date || "" }).toString();
       const detail = await api("GET", `./api/backups/${systemId}/item?${qs}`);
-      if (sel.itemId === item.id) {
+      if (backupSelection[systemId] === sel && sel.itemId === item.id) {
+        sel.detailError = null;
         sel.detail = detail;
         renderBackupSystem(systemId);
       }
-    } catch {
-      // ignore transient error
+    } catch (err) {
+      if (backupSelection[systemId] === sel && sel.itemId === item.id) {
+        sel.detailError = { itemId: item.id, message: err.message };
+        renderBackupSystem(systemId);
+      }
     } finally {
       if (sel.loadingItem === item.id) sel.loadingItem = null;
     }
@@ -702,9 +742,49 @@
 
   function openBackupSettingsSheet(systemId) {
     const b = state.backups[systemId];
+    const isCurrentlyRemote = b.storageType === "okdisk";
     const wrap = document.createElement("div");
     wrap.className = "stack";
     wrap.innerHTML = `
+      <div class="field">
+        <label for="bs-storage">Backup storage</label>
+        <select id="bs-storage" aria-describedby="bs-current">
+          <option value="local"${isCurrentlyRemote ? "" : " selected"}>Local Disk</option>
+          <option value="okdisk"${isCurrentlyRemote ? " selected" : ""}>OkDisk</option>
+        </select>
+        <small id="bs-current" class="muted">Current: ${backupLocation(b)}</small>
+        <small id="bs-local-note" class="muted"${isCurrentlyRemote ? " hidden" : ""}>${
+          isCurrentlyRemote
+            ? "Switches back to this Mac's default local backup folder when saved."
+            : `Uses the default local backup folder: <code>${esc(b.backupDirectoryPath)}</code>`
+        }</small>
+      </div>
+      <div class="stack" id="bs-okdisk" hidden>
+        <div class="field">
+          <label for="bs-url">OkDisk URL</label>
+          <div class="input-row">
+            <input type="text" id="bs-url" spellcheck="false" autocapitalize="none" autocomplete="off"
+              value="${esc(b.okDiskURL || "")}" placeholder="okdisk://host[:port][/Share/path]" aria-describedby="bs-help">
+            <button type="button" class="btn" id="bs-connect">Connect</button>
+          </div>
+          <small id="bs-help" class="muted">Default share port: 8773. OkDisk uses plain HTTP. Use only on a trusted network. Backups require write access.</small>
+        </div>
+        <div class="field" id="bs-browser" hidden>
+          <div class="split">
+            <div>
+              <strong class="subhead" id="bs-list-title" tabindex="-1"></strong>
+              <code class="muted block" id="bs-browsing-url"></code>
+            </div>
+            <button type="button" class="btn" id="bs-up">Up</button>
+          </div>
+          <div id="bs-folders" class="card" role="group" aria-labelledby="bs-list-title"></div>
+        </div>
+        <div class="split callout" id="bs-selected-box">
+          <div role="status"><strong>Selected folder</strong><code class="block" id="bs-selected"></code></div>
+          <button type="button" class="btn" id="bs-clear" aria-label="Clear selected folder">Clear</button>
+        </div>
+      </div>
+      <div class="callout backup-error" role="alert" id="bs-err" data-tone="red" hidden></div>
       <div class="field">
         <label for="bs-host">SSH Host</label>
         <input type="text" id="bs-host" value="${esc(b.remoteHost)}" spellcheck="false" placeholder="user@host.local">
@@ -736,21 +816,29 @@
         <dt>Default Host</dt><dd><code>${esc(b.defaultRemoteHost)}</code></dd>
         <dt>Backup Script</dt><dd><code>${esc(b.backupScriptName)}</code></dd>
         <dt>Restore Script</dt><dd><code>${esc(b.restoreScriptName)}</code></dd>
-        <dt>Backup Directory</dt><dd><code>${esc(b.backupDirectoryPath)}</code></dd>
       </dl>
-      <div class="callout" id="bs-err" data-tone="red" hidden></div>
     `;
+
+    // Keep the draft in the sheet, independent of state polling. Only a saved
+    // folder or a selectable browse response can supply the URL sent to Save.
+    let selectedFolder = isCurrentlyRemote ? (b.okDiskURL || "") : "";
+    let request = null;
 
     openSheet({
       tag: `${b.title} · Settings`,
       title: `${b.title} Settings`,
       bodyEl: wrap,
+      onClose: () => {
+        request?.abort();
+        request = null;
+      },
       buttons: [
         { label: "Cancel", onClick: closeSheet },
         {
+          id: "bs-save",
           label: "Save",
           variant: "primary",
-          onClick: async () => {
+          onClick: async (btn) => {
             const host = $("bs-host").value.trim();
             const isEnabled = $("bs-enabled").checked;
             const hours = Math.min(24, Math.max(0, parseInt($("bs-hours").value, 10) || 0));
@@ -758,32 +846,150 @@
             const intervalMinutes = Math.min(24 * 60, Math.max(1, hours * 60 + mins));
             const retentionCount = Math.min(365, Math.max(1, parseInt($("bs-retention").value, 10) || 30));
 
+            const storageType = $("bs-storage").value;
+            if (storageType === "okdisk" && !selectedFolder) {
+              showError("Connect and choose an OkDisk folder before saving.");
+              return;
+            }
+            error.hidden = true;
+            btn.disabled = true;
+            wrap.inert = true;
             try {
               await api("POST", `./api/backups/${systemId}/settings`, {
+                storageType,
+                okDiskURL: storageType === "okdisk" ? selectedFolder : "",
                 remoteHost: host,
                 isEnabled,
                 intervalMinutes,
                 retentionCount
               });
-              closeSheet();
+              if (wrap.isConnected) closeSheet();
               showToast(`${b.title} settings saved`, "green");
               refreshState();
             } catch (err) {
-              const errEl = $("bs-err");
-              errEl.textContent = err.message;
-              errEl.hidden = false;
+              if (!wrap.isConnected) return showToast(err.message, "red");
+              wrap.inert = false;
+              updateStorage();
+              showError(err.message);
             }
           }
         }
       ]
     });
+
+    const storage = $("bs-storage");
+    const address = $("bs-url");
+    const browser = $("bs-browser");
+    const browsingUrl = $("bs-browsing-url");
+    const selectedBox = $("bs-selected-box");
+    const error = $("bs-err");
+    const connect = $("bs-connect");
+    const up = $("bs-up");
+    const folders = $("bs-folders");
+    const localNote = $("bs-local-note");
+
+    function showError(message) {
+      error.textContent = message;
+      error.hidden = false;
+      error.scrollIntoView({ block: "nearest" });
+    }
+
+    function updateStorage() {
+      const remote = storage.value === "okdisk";
+      $("bs-okdisk").hidden = !remote;
+      localNote.hidden = remote;
+      $("bs-save").disabled = remote && (!selectedFolder || !!request);
+      $("bs-selected").textContent = request ? "Connecting…" : selectedFolder ||
+        (browser.hidden ? "Connect to choose a folder." : "Open a share or folder to enable Save.");
+      if (remote && selectedFolder && !request) selectedBox.dataset.tone = "green";
+      else delete selectedBox.dataset.tone;
+      $("bs-clear").disabled = !address.value && !selectedFolder;
+      connect.disabled = !address.value.trim() || !!request;
+      browser.inert = !!request;
+    }
+
+    async function browse(url) {
+      if (!url) return;
+      request?.abort();
+      error.hidden = true;
+      const controller = new AbortController();
+      request = controller;
+      updateStorage();
+      try {
+        const result = await api("POST", `./api/backups/${systemId}/browse`, { url }, controller.signal);
+        if (controller.signal.aborted || !wrap.isConnected) return;
+        if (result.error) throw new Error(result.error);
+        const folderList = result.folders == null ? [] : result.folders;
+        if (!result.url || !Array.isArray(folderList)) throw new Error("Invalid OkDisk listing.");
+        const parentURL = typeof result.parentURL === "string" ? result.parentURL : "";
+        address.value = result.url;
+        browsingUrl.textContent = result.url;
+        selectedFolder = result.selectable === true ? result.url : "";
+        up.disabled = !parentURL;
+        up.onclick = parentURL ? () => browse(parentURL) : null;
+        const title = $("bs-list-title");
+        title.textContent = parentURL ? "Folders" : "Shares";
+        if (folderList.length) {
+          folders.replaceChildren(...folderList.map((folder) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "item";
+            button.textContent = folder.name;
+            button.onclick = () => browse(folder.url);
+            return button;
+          }));
+        } else {
+          folders.replaceChildren();
+          folders.textContent = parentURL ? "No subfolders" : "No shares available";
+        }
+        folders.scrollTop = 0;
+        browser.hidden = false;
+        browser.inert = false;
+        title.focus();
+      } catch (err) {
+        if (!controller.signal.aborted && wrap.isConnected) showError(err.message);
+      } finally {
+        if (request === controller && wrap.isConnected) {
+          request = null;
+          updateStorage();
+        }
+      }
+    }
+
+    function resetRequest() {
+      request?.abort();
+      request = null;
+      error.hidden = true;
+      updateStorage();
+    }
+
+    storage.onchange = resetRequest;
+    address.oninput = () => {
+      browser.hidden = true;
+      selectedFolder = "";
+      resetRequest();
+    };
+    address.onkeydown = (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        if (!connect.disabled) connect.click();
+      }
+    };
+    connect.onclick = () => browse(address.value.trim());
+    $("bs-clear").onclick = () => {
+      address.value = "";
+      address.oninput();
+      address.focus();
+    };
+    updateStorage();
+    storage.focus();
   }
 
   function openBackupRestoreConfirm(systemId) {
     const b = state.backups[systemId];
     const sel = backupSelection[systemId];
     const item = b.items.find((i) => i.id === sel.itemId);
-    if (!item || !item.date) return;
+    if (!item?.canRestore || !item.date || b.isRunning) return;
     const option = b.restoreOptions.find((o) => o.id === sel.restoreOptionId) || b.restoreOptions[0];
 
     const body = document.createElement("div");
@@ -791,6 +997,7 @@
     body.innerHTML = `
       <div class="callout" data-tone="amber">
         <strong>Destructive remote restore</strong>
+        <p>Restore source: ${backupLocation(b)}</p>
         <p>Restore <strong>${esc(option.title.toLowerCase())}</strong> on <code>${esc(b.remoteHost)}</code> from snapshot <code>${esc(item.title)}</code>.</p>
       </div>
     `;
@@ -804,7 +1011,19 @@
         {
           label: "Restore",
           variant: "danger",
-          onClick: async () => {
+          onClick: async (btn) => {
+            const current = state.backups[systemId];
+            if (sel !== backupSelection[systemId] ||
+                current.storageType !== b.storageType ||
+                current.backupDirectoryPath !== b.backupDirectoryPath ||
+                current.remoteHost !== b.remoteHost ||
+                current.isRunning ||
+                !current.items.some((i) => i.id === item.id && i.date === item.date && i.canRestore)) {
+              closeSheet();
+              showToast("Restore settings or snapshots changed. Check the source and try again.", "red");
+              return;
+            }
+            btn.disabled = true;
             try {
               const res = await api("POST", `./api/backups/${systemId}/restore`, {
                 date: item.date,
@@ -813,10 +1032,12 @@
               });
               if (res.itemId) sel.itemId = res.itemId;
               sel.detail = null;
-              closeSheet();
+              sel.detailError = null;
+              if (body.isConnected) closeSheet();
               showToast(`Restore started for ${b.title}`, "green");
               refreshState();
             } catch (err) {
+              btn.disabled = false;
               showToast(err.message, "red");
             }
           }
@@ -1275,8 +1496,11 @@
       const bSelect = e.target.closest("[data-backup-select]");
       if (bSelect) {
         const sys = bSelect.dataset.backupSelect;
-        backupSelection[sys].itemId = bSelect.dataset.itemId;
-        backupSelection[sys].detail = null;
+        if (backupSelection[sys]) {
+          backupSelection[sys].itemId = bSelect.dataset.itemId;
+          backupSelection[sys].detail = null;
+          backupSelection[sys].detailError = null;
+        }
         renderBackupSystem(sys);
         maybeFetchBackupItemDetail(sys, true);
         return;
@@ -1287,8 +1511,11 @@
         const sys = bRun.dataset.backupRun;
         try {
           const res = await api("POST", `./api/backups/${sys}/run`);
-          if (res.itemId) backupSelection[sys].itemId = res.itemId;
-          backupSelection[sys].detail = null;
+          if (backupSelection[sys]) {
+            if (res.itemId) backupSelection[sys].itemId = res.itemId;
+            backupSelection[sys].detail = null;
+            backupSelection[sys].detailError = null;
+          }
           showToast("Backup started", "green");
           refreshState();
         } catch (err) {
@@ -1315,7 +1542,10 @@
         const sys = bRefresh.dataset.backupRefresh;
         try {
           await api("POST", `./api/backups/${sys}/refresh`);
-          backupSelection[sys].detail = null;
+          if (backupSelection[sys]) {
+            backupSelection[sys].detail = null;
+            backupSelection[sys].detailError = null;
+          }
           showToast("Refreshing backups…");
           refreshState();
         } catch (err) {
