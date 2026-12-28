@@ -34,9 +34,9 @@ func (b *system) items() []activity {
 		item := activity{ID: "run-" + id, RunID: &id, Operation: r.Operation, Status: r.Status, StatusTitle: statusTitles[r.Status], Active: b.active == r, date: r.StartedAt.Time}
 		item.Subtitle = fmt.Sprintf("%s · %s · %s", operationTitles[r.Operation], item.StatusTitle, item.date.Format("3:04 PM"))
 		if r.Operation == backup {
-			date := item.date.Format(runLayout)
+			date := r.runSnapshotID()
 			item.Title, item.Date = date, &date
-			item.CanRestore = snapshots[date] && r.Status != running
+			item.CanRestore = snapshots[date] && r.Status == success
 			represented[date] = true
 		} else {
 			item.Title = r.Detail
@@ -72,12 +72,33 @@ func (b *system) state() map[string]any {
 	if b.status != nil {
 		status = *b.status
 	}
+	recentErrors := make([]string, 0, len(status.errors)+1)
+	recentErrors = append(recentErrors, status.errors...)
+	if b.lastError != "" {
+		found := false
+		for _, e := range recentErrors {
+			if e == b.lastError {
+				found = true
+				break
+			}
+		}
+		if !found {
+			recentErrors = append(recentErrors, b.lastError)
+			if len(recentErrors) > 6 {
+				recentErrors = recentErrors[len(recentErrors)-6:]
+			}
+		}
+	}
 	var active, completed any
 	if b.active != nil {
 		active = b.active.ID
 	}
 	if !status.completion.IsZero() {
 		completed = status.completion.UTC().Format(time.RFC3339)
+	}
+	storageType := b.dest.kind
+	if storageType == "" {
+		storageType = localDisk
 	}
 	a := b.schedule
 	return map[string]any{
@@ -86,7 +107,9 @@ func (b *system) state() map[string]any {
 		"subtitle":            b.subtitle,
 		"remoteHost":          b.host,
 		"defaultRemoteHost":   b.defaultHost,
-		"backupDirectoryPath": b.root,
+		"storageType":         storageType,
+		"okDiskURL":           b.dest.folder.String(),
+		"backupDirectoryPath": b.effectivePath(),
 		"backupScriptName":    b.backupScript,
 		"restoreScriptName":   b.restoreScript,
 		"originalSchedule":    fmt.Sprintf("%02d:%02d", b.hour, b.minute),
@@ -100,7 +123,7 @@ func (b *system) state() map[string]any {
 			"requiredComponentsAreCurrent": status.current,
 			"backupDirectoryExists":        status.exists,
 			"latestCompletionDate":         completed,
-			"recentErrors":                 status.errors,
+			"recentErrors":                 recentErrors,
 			"components":                   status.components,
 		},
 		"schedule": map[string]any{

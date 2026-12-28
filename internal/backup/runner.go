@@ -28,15 +28,22 @@ func validHost(host string) bool {
 }
 
 func (s *Service) command(b *system, date string, opt restoreOption) invocation {
-	v := invocation{resources: s.cfg.Resources, host: b.host, name: b.backupScript, env: []string{
+	return s.commandFor(b.definition, b.host, b.root, b.schedule.retention, "", date, opt)
+}
+
+func (s *Service) commandFor(def definition, host, root string, retention int, runID, date string, opt restoreOption) invocation {
+	v := invocation{resources: s.cfg.Resources, host: host, name: def.backupScript, env: []string{
 		"PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
 		"OKBRAINCC_BACKUP_AGENT=1", "OKBRAINCC_ENV=" + s.cfg.Env,
-		"OKBRAINCC_BACKUP_ROOT=" + b.root, "OKBRAINCC_BACKUP_REMOTE_HOST=" + b.host,
+		"OKBRAINCC_BACKUP_ROOT=" + root, "OKBRAINCC_BACKUP_REMOTE_HOST=" + host,
 	}}
 	if date == "" {
-		v.env = append(v.env, "OKBRAINCC_BACKUP_RETENTION_COUNT="+strconv.Itoa(b.schedule.retention))
+		v.env = append(v.env, "OKBRAINCC_BACKUP_RETENTION_COUNT="+strconv.Itoa(retention))
+		if runID != "" {
+			v.env = append(v.env, "OKBRAINCC_BACKUP_RUN_ID="+runID)
+		}
 	} else {
-		v.name = b.restoreScript
+		v.name = def.restoreScript
 		v.args = []string{date}
 		if opt.argument != "" {
 			v.args = append(v.args, opt.argument)

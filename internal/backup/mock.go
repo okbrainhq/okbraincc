@@ -30,8 +30,9 @@ func (b *system) seedMock() {
 
 func (b *system) mockComponents(id string, summary bool) []componentStatus {
 	result := []componentStatus{}
+	isOkDisk := b.dest.kind == okDisk
 	root := b.root
-	if !summary {
+	if !summary && !isOkDisk {
 		root = filepath.Join(root, "runs", id)
 	}
 	for _, c := range b.components {
@@ -39,7 +40,15 @@ func (b *system) mockComponents(id string, summary bool) []componentStatus {
 		if c.prefix == "brain-" && c.suffix == ".db" {
 			size = "128M"
 		}
-		result = append(result, componentStatus{c.id, c.title, c.required, &id, 3, size, strings.HasPrefix(id, "2026-05-25"), filepath.Join(root, c.path)})
+		p := filepath.Join(root, c.path)
+		if isOkDisk {
+			if summary {
+				p = b.effectivePath()
+			} else {
+				p = b.dest.runsURL(b.definition).child(id + ".zip").String()
+			}
+		}
+		result = append(result, componentStatus{c.id, c.title, c.required, &id, 3, size, strings.HasPrefix(id, "2026-05-25"), p})
 	}
 	return result
 }
@@ -67,6 +76,7 @@ func (b *system) refreshMock() {
 	}
 	b.ready = true
 	b.status = &systemStatus{exists: true, current: b.id == sandbox, completion: b.last, components: b.mockComponents(latest, true), errors: []string{}, logs: logTails{log, "Mock stdout log\n", ""}}
+	b.cache = make(map[string]details)
 	for i, id := range b.dates {
 		b.cache[id] = details{logs[i], b.mockComponents(id, false)}
 	}

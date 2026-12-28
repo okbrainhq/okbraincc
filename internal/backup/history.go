@@ -98,13 +98,22 @@ func (d definition) recentRestores(limit int) []*run {
 	return runs[:min(len(runs), limit)]
 }
 
-func (b *system) mergeHistory(loaded []*run) {
-	// Snapshots replace transient completed backups. A concurrent page load may
-	// have read an older copy of a running restore, so prefer the live record.
+func (b *system) mergeHistory(loaded []*run, dates []string) {
+	// Snapshots replace transient succeeded backups. Keep failed/stopped runs
+	// so their failure status and logs remain inspectable even if a same-minute
+	// file exists remotely. A concurrent page load may have read an older copy
+	// of a running restore, so prefer the live record.
+	_ = dates
 	current := make(map[string]*run)
 	var merged []*run
+	failedKept := 0
+	const maxRetainedFailed = 30
 	for _, r := range b.runs {
-		if r.Operation == restore || r.Status == running {
+		keepFailed := r.Operation == backup && r.Status != success && failedKept < maxRetainedFailed
+		if r.Operation == restore || r.Status == running || keepFailed {
+			if keepFailed && r.Status != running {
+				failedKept++
+			}
 			current[r.ID] = r
 			merged = append(merged, r)
 		}

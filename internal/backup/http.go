@@ -50,6 +50,9 @@ func (s *Service) handle(r *http.Request) (int, map[string]any) {
 	if r.Method != http.MethodPost {
 		return apiError(405, "Method not allowed.")
 	}
+	if action == "browse" {
+		return s.browse(r)
+	}
 	var body map[string]any
 	if action == "restore" || action == "settings" {
 		body = object(r)
@@ -118,12 +121,16 @@ func (s *Service) item(b *system, r *http.Request) (int, map[string]any) {
 	if snapshot || date != "" {
 		done := s.loadDetails(b, date)
 		if snapshot && done != nil {
+			wait := 375 * time.Millisecond
+			if b.dest.kind == okDisk {
+				wait = 1500 * time.Millisecond
+			}
 			s.mu.Unlock()
 			select {
 			case <-done:
 			case <-s.ctx.Done():
 			case <-r.Context().Done():
-			case <-time.After(375 * time.Millisecond):
+			case <-time.After(wait):
 			}
 			s.mu.Lock()
 		}
@@ -143,7 +150,7 @@ func (s *Service) item(b *system, r *http.Request) (int, map[string]any) {
 			log = "Loading logs for " + date + "..."
 		}
 		for _, run := range b.runs {
-			if run.Operation == backup && run.StartedAt.Format(runLayout) == date {
+			if run.Operation == backup && run.runSnapshotID() == date {
 				log = run.Log
 				break
 			}

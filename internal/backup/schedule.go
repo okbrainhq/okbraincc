@@ -105,11 +105,27 @@ func (s *Service) loadSettings(b *system) {
 		}
 	}
 	b.schedule = a.normalized()
+	b.dest = destination{kind: localDisk}
+	if kind, ok := get("storageType").(string); ok && kind == okDisk {
+		b.dest.kind = okDisk
+		if raw, ok := get("okDiskURL").(string); ok {
+			if folder, err := parseDiskURL(raw); err == nil && folder.isValidFolder() {
+				b.dest.folder = folder
+			}
+		}
+	}
 }
 
 func (s *Service) updateSettings(b *system, body map[string]any) (int, string) {
 	const saveError = "Could not save backup settings."
-	if host, ok := body["remoteHost"].(string); ok {
+
+	var newHost string
+	hasHost := false
+	if raw, ok := body["remoteHost"]; ok {
+		host, ok := raw.(string)
+		if !ok {
+			return 400, "Invalid SSH host."
+		}
 		host = strings.TrimSpace(host)
 		if host == "" {
 			return 400, "SSH host cannot be empty."
@@ -117,14 +133,46 @@ func (s *Service) updateSettings(b *system, body map[string]any) (int, string) {
 		if !validHost(host) {
 			return 400, "Invalid SSH host."
 		}
-		if s.store(b, "remoteHost", host) != nil {
-			return 500, saveError
-		}
-		b.host = host
+		newHost, hasHost = host, true
 	}
+
+	_, hasStorageType := body["storageType"]
+	_, hasOkDiskURL := body["okDiskURL"]
+	nextDest := b.dest
+	if hasStorageType || hasOkDiskURL {
+		updated, err := b.dest.updated(body)
+		if err != nil {
+			return 400, err.Error()
+		}
+		nextDest = updated
+	}
+	destChanged := nextDest != b.dest
+	if destChanged && b.active != nil {
+		return 409, "Cannot change backup storage while a backup or restore is running."
+	}
+
 	enabled, hasEnabled := body["isEnabled"].(bool)
 	interval, hasInterval := integer(body["intervalMinutes"])
 	retention, hasRetention := integer(body["retentionCount"])
+
+	if hasHost {
+		if s.store(b, "remoteHost", newHost) != nil {
+			return 500, saveError
+		}
+		b.host = newHost
+	}
+	if hasStorageType || hasOkDiskURL {
+		if nextDest.kind == okDisk {
+			if s.store(b, "okDiskURL", nextDest.folder.String()) != nil || s.store(b, "storageType", okDisk) != nil {
+				return 500, saveError
+			}
+		} else {
+			if s.store(b, "storageType", localDisk) != nil || s.store(b, "okDiskURL", "") != nil {
+				return 500, saveError
+			}
+		}
+		b.dest = nextDest
+	}
 	if hasEnabled || hasInterval || hasRetention {
 		a := b.schedule
 		if hasEnabled {
@@ -148,7 +196,24 @@ func (s *Service) updateSettings(b *system, body map[string]any) (int, string) {
 			return 500, saveError
 		}
 		b.schedule = a
-		b.dates = b.dates[:min(len(b.dates), a.retention)]
+		if !destChanged {
+			b.dates = b.dates[:min(len(b.dates), a.retention)]
+		}
+	}
+	if destChanged {
+		b.revision++
+		b.anchorSeq++
+		b.status = nil
+		b.dates = nil
+		b.runs = nil
+		b.cache = make(map[string]details)
+		b.pending = make(map[string]chan struct{})
+		b.ready = false
+		b.checking = false
+		b.loading = false
+		b.last = time.Time{}
+		b.lastError = ""
+		s.refresh(b)
 	}
 	return 0, ""
 }
@@ -174,6 +239,9 @@ func (s *Service) tick() {
 		case <-ticker.C:
 			s.mu.Lock()
 			for _, b := range s.systems {
+				if !b.ready && !b.checking && !b.loading && !s.cfg.Mock {
+					s.loadAnchor(b)
+				}
 				s.evaluate(b, time.Now())
 			}
 			s.mu.Unlock()
@@ -193,25 +261,47 @@ func (s *Service) Wake() {
 
 func (s *Service) loadAnchors() {
 	for _, b := range s.systems {
-		if s.cfg.Mock {
-			s.evaluate(b, time.Now())
-			continue
-		}
-		if b.checking {
-			continue
-		}
-		b.checking = true
-		revision := b.revision
-		s.spawn(func() {
-			t := b.latest()
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			b.checking = false
-			if b.revision != revision || s.closed {
-				return
-			}
-			b.last, b.ready = t, true
-			s.evaluate(b, time.Now())
-		})
+		s.loadAnchor(b)
 	}
+}
+
+func (s *Service) loadAnchor(b *system) {
+	if s.closed {
+		return
+	}
+	if s.cfg.Mock {
+		s.evaluate(b, time.Now())
+		return
+	}
+	if b.checking {
+		return
+	}
+	b.anchorSeq++
+	seq := b.anchorSeq
+	b.checking = true
+	revision, dest, def := b.revision, b.dest, b.definition
+	s.spawn(func() {
+		var (
+			t   time.Time
+			err error
+		)
+		if dest.kind == okDisk {
+			t, err = s.latestOkDisk(s.ctx, def, dest)
+		} else {
+			t = def.latest()
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if b.anchorSeq == seq {
+			b.checking = false
+		}
+		if b.revision != revision || s.closed {
+			return
+		}
+		if err != nil {
+			return
+		}
+		b.last, b.ready = t, true
+		s.evaluate(b, time.Now())
+	})
 }
