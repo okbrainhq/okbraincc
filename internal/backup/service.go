@@ -22,15 +22,19 @@ type Service struct {
 	started, closed bool
 	execute         runner
 	usage           usageFunc
+	dav             *davClient
+	stageBase       string
 }
 
 type system struct {
 	definition
 	host                     string
+	dest                     destination
 	schedule                 schedule
 	ready, checking, loading bool
 	last, attempt            time.Time
-	revision                 uint64
+	lastError                string
+	revision, anchorSeq      uint64
 	status                   *systemStatus
 	dates                    []string
 	runs                     []*run
@@ -42,9 +46,9 @@ type system struct {
 
 func New(c config.Config) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{cfg: c, systems: make(map[string]*system), ctx: ctx, cancel: cancel, execute: runScript, usage: diskUsage}
+	s := &Service{cfg: c, systems: make(map[string]*system), ctx: ctx, cancel: cancel, execute: runScript, usage: diskUsage, dav: newDAVClient()}
 	for _, d := range definitions(c) {
-		b := &system{definition: d, cache: make(map[string]details), pending: make(map[string]chan struct{})}
+		b := &system{definition: d, dest: destination{kind: localDisk}, cache: make(map[string]details), pending: make(map[string]chan struct{})}
 		s.loadSettings(b)
 		if c.Mock {
 			b.seedMock()
@@ -56,14 +60,22 @@ func New(c config.Config) *Service {
 
 // Directory resolves only the targets supported by system/open-dir.
 func (s *Service) Directory(target string) (string, bool) {
+	var id string
 	switch target {
 	case "backup-prodbox":
-		return s.systems[prodbox].root, true
+		id = prodbox
 	case "backup-sandbox":
-		return s.systems[sandbox].root, true
+		id = sandbox
 	default:
 		return "", false
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.systems[id]
+	if b == nil || b.dest.kind != localDisk {
+		return "", false
+	}
+	return b.root, true
 }
 
 // Start schedules the initial anchor checks and recurring evaluations.
@@ -74,6 +86,7 @@ func (s *Service) Start() {
 		return
 	}
 	s.started = true
+	s.cleanOrphanStaging()
 	s.loadAnchors()
 	s.spawn(s.tick)
 }
@@ -90,6 +103,7 @@ func (s *Service) Close() {
 	}
 	s.mu.Unlock()
 	s.workers.Wait()
+	s.dav.close()
 }
 
 // Caller holds mu and has checked !closed.
@@ -108,23 +122,31 @@ func (s *Service) refresh(b *system) {
 	}
 	b.loading = true
 	b.revision++
-	revision, limit := b.revision, b.schedule.retention
+	revision, limit, dest, def := b.revision, b.schedule.retention, b.dest, b.definition
 	s.spawn(func() {
-		data := b.loadPage(s.ctx, limit, s.usage)
+		var data page
+		if dest.kind == okDisk {
+			data = s.loadOkDiskPage(s.ctx, def, dest, limit)
+		} else {
+			data = def.loadPage(s.ctx, limit, s.usage)
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if revision != b.revision || s.closed {
 			return
 		}
-		b.mergeHistory(data.restores)
-		b.status = &data.status
 		b.dates = data.dates[:min(len(data.dates), b.schedule.retention)]
-		b.loading, b.ready, b.last = false, true, data.status.completion
+		b.mergeHistory(data.restores, b.dates)
+		b.status = &data.status
+		b.loading = false
 		b.cache = make(map[string]details)
 		if log := data.status.logs.combined(); len(b.dates) > 0 && log != "" {
 			b.cache[b.dates[0]] = details{log, data.status.components}
 		}
-		s.evaluate(b, time.Now())
+		if dest.kind != okDisk || data.status.exists || len(data.status.errors) == 0 {
+			b.ready, b.last = true, data.status.completion
+			s.evaluate(b, time.Now())
+		}
 	})
 }
 
@@ -137,12 +159,19 @@ func (s *Service) loadDetails(b *system, id string) <-chan struct{} {
 	}
 	done := make(chan struct{})
 	b.pending[id] = done
-	revision := b.revision
+	revision, dest, def := b.revision, b.dest, b.definition
 	s.spawn(func() {
-		detail := b.definition.loadDetails(s.ctx, id, s.usage)
+		var detail details
+		if dest.kind == okDisk {
+			detail = s.loadOkDiskDetails(s.ctx, def, dest, id)
+		} else {
+			detail = def.loadDetails(s.ctx, id, s.usage)
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		delete(b.pending, id)
+		if b.pending[id] == done {
+			delete(b.pending, id)
+		}
 		if !s.closed && b.revision == revision {
 			if len(b.cache) >= 365 {
 				b.cache = make(map[string]details)
@@ -182,6 +211,13 @@ func (s *Service) launch(b *system, trigger, date string, opt restoreOption) str
 	b.runs = append([]*run{r}, b.runs...)
 	if s.cfg.Mock {
 		s.spawn(func() { s.runMock(ctx, b, r) })
+	} else if b.dest.kind == okDisk {
+		def, dest, host, retention := b.definition, b.dest, b.host, b.schedule.retention
+		if date == "" {
+			s.spawn(func() { s.runOkDiskBackup(ctx, b, r, def, dest, host, retention) })
+		} else {
+			s.spawn(func() { s.runOkDiskRestore(ctx, b, r, def, dest, host, date, opt) })
+		}
 	} else {
 		v := s.command(b, date, opt)
 		b.saveRestore(*r)
@@ -252,7 +288,7 @@ func (s *Service) finish(b *system, r *run, status string, code *int, message st
 	r.Log += "\n[" + timestamp() + "] " + message + "\n"
 	b.active, b.stop = nil, nil
 	b.ready, b.last = true, r.FinishedAt.Time
-	if !s.cfg.Mock {
+	if !s.cfg.Mock && b.dest.kind == localDisk {
 		b.saveRestore(*r)
 	}
 	s.refresh(b)

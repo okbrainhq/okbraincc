@@ -51,6 +51,14 @@ type run struct {
 	ExitCode   *int       `json:"exitCode,omitempty"`
 	Detail     string     `json:"detail"`
 	Log        string     `json:"log"`
+	snapshotID string
+}
+
+func (r *run) runSnapshotID() string {
+	if r.snapshotID != "" {
+		return r.snapshotID
+	}
+	return r.StartedAt.Format(runLayout)
 }
 
 type component struct {
