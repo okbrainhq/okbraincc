@@ -25,7 +25,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     self.onRetryServer = onRetryServer
 
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    let appName = AppEnvironment.current.isDevelopment ? "OkBrainCC Dev" : "OkBrainCC"
+    let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "OkBrainCC"
     menu = NSMenu(title: appName)
     menu.autoenablesItems = false
 
@@ -39,13 +39,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     refreshMenuState()
   }
 
-  private func configureStatusButton(appName: String) {
+  func configureStatusButton(appName: String) {
+    menu.title = appName
     guard let button = statusItem.button else { return }
     if let image = NSImage(systemSymbolName: Self.menuBarSymbolName, accessibilityDescription: appName) {
       image.isTemplate = true
       button.image = image
     } else {
-      button.title = AppEnvironment.current.isDevelopment ? "CC·D" : "CC"
+      button.title = appName.hasSuffix(" Dev") ? "CC·D" : "CC"
     }
     button.toolTip = appName
   }
@@ -86,6 +87,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
   @objc private func openControlCenter() {
     if getServerURL() == nil, getServerError() != nil {
       onRetryServer()
+      return
     }
     guard let url = getServerURL() else {
       NSSound.beep()

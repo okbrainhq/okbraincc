@@ -22,7 +22,7 @@ final class ShutdownPanelController {
     )
     panel.isFloatingPanel = true
     panel.level = .modalPanel
-    panel.title = AppEnvironment.current.isDevelopment ? "OkBrainCC Dev" : "OkBrainCC"
+    panel.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "OkBrainCC"
     panel.titlebarAppearsTransparent = true
     panel.isMovableByWindowBackground = true
 

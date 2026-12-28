@@ -1,11 +1,28 @@
 # OkBrainCC
 
-macOS menu bar app (`LSUIElement`) for OKBrain workflows, serving its Control Center web UI from an embedded `127.0.0.1` loopback HTTP server.
+macOS menu bar app (`LSUIElement`) for OKBrain workflows, serving its Control Center web UI from a bundled Go backend listening only on `127.0.0.1`.
 
 - **Prod Control Center:** `http://127.0.0.1:4771/`
 - **Dev Control Center:** `http://127.0.0.1:4772/`
 - Override the loopback port with `--port <PORT>` or `OKBRAINCC_PORT`.
-- Use the menu bar icon (`OkBrainCC`) to open the Control Center in your browser, jump to a section, copy the URL, or quit cleanly.
+- Use the menu bar icon (`OkBrainCC`) to open the Control Center in your browser, retry a failed startup, or quit cleanly.
+
+## Build and architecture
+
+Build on macOS 14+ with the Swift toolchain (5.9+), command line developer tools and Go 1.22+. `./scripts/build.sh --dev` builds and ad-hoc signs the menu app in `dist/`; use `--prod` for production. This does not install or run it. Quit a running copy before launching a different build. The run script does not kill existing processes.
+
+- `Contents/MacOS/OkBrainCC[-Dev]` is the native AppKit shell: menu bar icon, browser handoff, path panels, wake and shutdown UI. `Contents/MacOS/okbrainccd` is its Go child. They exchange events over private pipes. On quit or loss of the shell, the backend stops accepting requests and waits for its managed work to stop, including maintenance writer restoration. The shell waits for exit.
+- The Go module at the repo root uses the standard library, embeds the browser assets, and owns HTTP, preferences, schedulers, service management, Local AI setup and CLI. The bundle still includes the backup/remote maintenance tools and the Python MLX runtime. `swift build` alone only compiles the shell; the build script also places `okbrainccd` beside the raw SwiftPM executable.
+- The server accepts only its own port on `127.0.0.1` and `localhost`. It validates Host, Origin and Fetch Metadata, rejects chunked/oversize bodies and requires a per-launch `X-OkBrainCC-Token` on mutations. Assets are allowlisted, responses are not cached, and the server does not enable CORS. Do not forward the listener outside the Mac.
+
+Run **only** the backend in mock mode for UI development:
+
+```bash
+go build -o .build/okbrainccd .
+.build/okbrainccd --dev --mock-backups --port 0 --print-url
+```
+
+Open the printed `OKBRAINCC_URL` and stop with Ctrl-C. `--port=0` also requests an ephemeral port. The menu app supports `--open-ui` and `--print-url`. `--mock-backups` (or `OKBRAINCC_BACKUP_MOCK=1`) uses in-memory preferences, no scheduled remote actions, client installations, VM launch or native path selection. Without mock mode the configured services and schedulers are live, even if you never open the UI.
 
 ## OKProxy Client
 
@@ -41,15 +58,15 @@ The API supports `GET /health` (returns `status` and the bound `base_url`), `GET
 
 ### Headless CLI and tests
 
-The CLI uses the same setup, model files, and server implementation as the GUI. Runtime, caches, and settings live in `~/Library/Application Support/OkBrainCC/LocalAI` (dev: `OkBrainCC-dev/LocalAI`). A raw SwiftPM binary defaults to prod; use `OKBRAINCC_ENV=dev` for dev. Optionally set `OKBRAINCC_LOCAL_AI_HOME` to a dedicated test directory. CLI `serve` shares the saved model and port but deliberately always binds to `127.0.0.1`, independently of the GUI's bind IP. Stop it with Ctrl-C.
+The CLI uses the same setup, model files, and server implementation as the GUI. Runtime, caches, and settings live in `~/Library/Application Support/OkBrainCC/LocalAI` (dev: `OkBrainCC-dev/LocalAI`). Unbundled binaries default to prod; use `OKBRAINCC_ENV=dev` for dev. Optionally set `OKBRAINCC_LOCAL_AI_HOME` to a dedicated test directory. CLI `serve` shares the saved model and port but deliberately always binds to `127.0.0.1`, independently of the GUI's bind IP. Stop it with Ctrl-C.
 
 ```bash
-swift build --disable-sandbox
+go build -o .build/okbrainccd .
 export OKBRAINCC_ENV=dev
-.build/debug/OkBrainCC local-ai setup
-.build/debug/OkBrainCC local-ai check
-.build/debug/OkBrainCC local-ai download
-.build/debug/OkBrainCC local-ai serve --port 11535
+.build/okbrainccd local-ai setup
+.build/okbrainccd local-ai check
+.build/okbrainccd local-ai download
+.build/okbrainccd local-ai serve --port 11535
 # Optional overrides: --chat-path /path/to/mlx-model --chat-alias my-model
 ```
 
@@ -73,10 +90,9 @@ Safe focused validation (no GUI launch, real SSH or CC process kills):
 
 ```bash
 bash scripts/test-db-maintenance.sh
-swift build --disable-sandbox --cache-path .build/swiftpm-cache
 ```
 
-Use `bash scripts/test.sh --no-launch` for the complete maintenance, scheduler and dev/prod bundle checks without killing or launching apps. The default `scripts/test.sh` also performs mock app launches and process-name cleanup.
+Use `bash scripts/test.sh --no-launch` for the complete maintenance, scheduler and dev/prod bundle checks without killing or launching apps. The default `scripts/test.sh` is equally isolated: no GUI or process-name cleanup. The packaged menu executable forwards `local-ai` directly to Go without starting the GUI or schedulers.
 
 ## Development vs Production
 
@@ -108,7 +124,7 @@ Run the full test pass:
 
 Dev/prod isolation covers:
 
-- Separate UserDefaults suites (dev uses `com.okbraincc.app.dev`)
+- The Go backend reads legacy Swift preferences from `~/Library/Preferences/com.okbraincc.app[.dev].plist` (binary or XML), including disabled schedules, dates and encoded settings. It leaves that file intact. Changes are stored atomically as overrides in `~/Library/Application Support/OkBrainCC[-dev]/Preferences.plist`. An older Swift build will not see these overrides. Unreadable preferences block startup rather than silently enabling jobs. A per-environment lock prevents two backends from running the same schedulers.
 - Separate on-disk install/log/backup directories
 - Separate bundle IDs, so dev and prod apps can run side by side
 - `NODE_ENV=development` for dev services, `NODE_ENV=production` for prod services

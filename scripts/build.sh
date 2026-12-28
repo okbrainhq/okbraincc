@@ -4,7 +4,8 @@ set -euo pipefail
 APP_BASENAME="OkBrainCC"
 BUNDLE_ID_PROD="com.okbraincc.app"
 BUNDLE_ID_DEV="com.okbraincc.app.dev"
-MIN_SYSTEM_VERSION="14.0"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin"
+export GOTOOLCHAIN=local
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -43,15 +44,19 @@ APP_ICON="$APP_RESOURCES/$APP_ICON_NAME.icns"
 cd "$ROOT_DIR"
 mkdir -p "$SWIFTPM_CACHE"
 swift build "${SWIFTPM_FLAGS[@]}"
-BUILD_BINARY="$(swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)/$APP_BASENAME"
+BIN_DIR="$(swift build "${SWIFTPM_FLAGS[@]}" --show-bin-path)"
+# Keep the SwiftPM executable usable for local-ai and for debugging outside a bundle.
+go build -o "$BIN_DIR/okbrainccd" .
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_MACOS"
 mkdir -p "$APP_RESOURCES"
-cp "$BUILD_BINARY" "$APP_BINARY"
+cp "$BIN_DIR/$APP_BASENAME" "$APP_BINARY"
+cp "$BIN_DIR/okbrainccd" "$APP_MACOS/okbrainccd"
 chmod +x "$APP_BINARY"
 cp -R "$BACKUP_AGENT_SOURCE" "$APP_RESOURCES/BackupAgent"
-cp -R "$ROOT_DIR/scripts/deploy/LocalAI" "$APP_RESOURCES/LocalAI"
+mkdir -p "$APP_RESOURCES/LocalAI"
+cp "$ROOT_DIR/scripts/deploy/LocalAI/local_ai.py" "$APP_RESOURCES/LocalAI/"
 cp -R "$ROOT_DIR/Resources/WebUI" "$APP_RESOURCES/WebUI"
 mkdir -p "$ROOT_DIR/.build/clang-module-cache"
 /usr/bin/swift -module-cache-path "$ROOT_DIR/.build/clang-module-cache" "$ROOT_DIR/scripts/generate_app_icon.swift" "$APP_ICON" "$APP_ICON_SYMBOL"
@@ -64,6 +69,7 @@ cp "$PLIST" "$INFO_PLIST"
 
 export CODE_SIGNING_ALLOWED=NO
 export CODE_SIGN_IDENTITY="-"
-codesign --force --sign - --timestamp=none "$APP_BUNDLE" >/dev/null 2>&1 || true
+codesign --force --sign - --timestamp=none "$APP_MACOS/okbrainccd"
+codesign --force --sign - --timestamp=none "$APP_BUNDLE"
 
 echo "Built $APP_BUNDLE (env=$ENV)"
