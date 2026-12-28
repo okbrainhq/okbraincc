@@ -9,6 +9,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
   private let menu: NSMenu
 
   private let openItem: NSMenuItem
+  private let observabilityItem = NSMenuItem(title: "Observability", action: nil, keyEquivalent: "b")
   private let quitItem: NSMenuItem
 
   private let getServerURL: () -> URL?
@@ -57,10 +58,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     openItem.target = self
     openItem.action = #selector(openControlCenter)
 
+    observabilityItem.target = self
+    observabilityItem.action = #selector(openObservability)
+
     quitItem.target = self
     quitItem.action = #selector(quitApp)
 
     menu.addItem(openItem)
+    menu.addItem(observabilityItem)
     menu.addItem(.separator())
     menu.addItem(quitItem)
 
@@ -68,6 +73,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
   }
 
   func refreshMenuState() {
+    observabilityItem.isEnabled = getServerURL() != nil
     if let url = getServerURL() {
       openItem.isEnabled = true
       statusItem.button?.toolTip = "\(menu.title) — \(url.absoluteString)"
@@ -96,6 +102,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     if !NSWorkspace.shared.open(url) {
       NSSound.beep()
     }
+  }
+
+  @objc private func openObservability() {
+    guard let base = getServerURL(), let url = URL(string: "#observability", relativeTo: base) else { return }
+    if !NSWorkspace.shared.open(url.absoluteURL) { NSSound.beep() }
   }
 
   @objc private func quitApp() {

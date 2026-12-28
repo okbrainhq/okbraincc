@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-28T03:00:30Z",
+  "started_at": "2026-12-28T03:00:00Z",
+  "state": "running",
+  "interval_seconds": 10,
+  "samples": [
+    {"at":"2026-12-28T03:00:00Z","host":{"cpu_count":4,"mem_total_bytes":8000000000,"mem_used_bytes":3400000000,"load1":0.25,"disk_total_bytes":50000000000,"disk_free_bytes":20001000000},"app":{"rss_bytes":88000000,"goroutines":28,"heap_bytes":34000000,"gc_total":3,"requests_total":0,"errors_total":0,"in_flight":0},"jobs":{"running":0,"queued":0,"scheduled":3,"active_runs":0,"pending_wakes":2}},
+    {"at":"2026-12-28T03:00:10Z","host":{"cpu_pct":12.25,"cpu_count":4,"mem_total_bytes":8000000000,"mem_used_bytes":3500000000,"rx_bps":1234.5,"tx_bps":2000,"load1":0.4,"disk_total_bytes":50000000000,"disk_free_bytes":20000000000},"app":{"cpu_pct":25.3,"rss_bytes":120000000,"rx_bps":100,"tx_bps":1500,"goroutines":43,"heap_bytes":45000000,"gc_total":6,"requests_total":3,"errors_total":0,"in_flight":1},"jobs":{"running":1,"queued":1,"scheduled":3,"active_runs":1,"pending_wakes":2}},
+    {"at":"2026-12-28T03:00:20Z","host":{"cpu_pct":65.5,"cpu_count":4,"mem_total_bytes":8000000000,"mem_used_bytes":3600000000,"rx_bps":5234.5,"tx_bps":19000,"load1":0.6,"disk_total_bytes":50000000000,"disk_free_bytes":20000000000},"app":{"cpu_pct":150.1,"rss_bytes":160000000,"rx_bps":2500,"tx_bps":13500,"goroutines":51,"heap_bytes":85000000,"gc_total":7,"requests_total":4,"errors_total":1,"in_flight":2},"jobs":{"running":2,"queued":0,"scheduled":3,"active_runs":1,"pending_wakes":1}},
+    {"at":"2026-12-28T03:00:30Z","host":{"cpu_pct":11,"cpu_count":4,"mem_total_bytes":8000000000,"mem_used_bytes":3550000000,"rx_bps":1230,"tx_bps":3000,"load1":0.51,"disk_total_bytes":50000000000,"disk_free_bytes":19999000000},"app":{"cpu_pct":9.1,"rss_bytes":151000000,"rx_bps":240,"tx_bps":1250,"goroutines":40,"heap_bytes":46000000,"gc_total":8,"requests_total":6,"errors_total":1,"in_flight":0},"jobs":{"running":0,"queued":0,"scheduled":3,"active_runs":0,"pending_wakes":1}}
+  ],
+  "events": [
+    {"at":"2026-12-28T03:00:00Z","level":"info","code":"server_started"},
+    {"at":"2026-12-28T03:00:01Z","level":"info","code":"http_request","method":"GET","route_group":"page","status":200,"duration_ms":3},
+    {"at":"2026-12-28T03:00:03Z","level":"warn","code":"http_request","method":"POST","route_group":"auth","status":401,"duration_ms":90},
+    {"at":"2026-12-28T03:00:05Z","level":"info","code":"http_request","method":"POST","route_group":"chat","status":200,"duration_ms":6},
+    {"at":"2026-12-28T03:00:06Z","level":"info","code":"job_started","job_group":"chat"},
+    {"at":"2026-12-28T03:00:11Z","level":"info","code":"job_started","job_group":"tools"},
+    {"at":"2026-12-28T03:00:17Z","level":"error","code":"http_request","method":"POST","route_group":"api","status":500,"duration_ms":123},
+    {"at":"2026-12-28T03:00:21Z","level":"error","code":"job_failed","job_group":"tools"},
+    {"at":"2026-12-28T03:00:25Z","level":"info","code":"job_succeeded","job_group":"chat"},
+    {"at":"2026-12-28T03:00:26Z","level":"info","code":"http_request","method":"GET","route_group":"jobs","status":200,"duration_ms":18800},
+    {"at":"2026-12-28T03:00:28Z","level":"info","code":"http_request","method":"GET","route_group":"agents","status":200,"duration_ms":12}
+  ]
+}

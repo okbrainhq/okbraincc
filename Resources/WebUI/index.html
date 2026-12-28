@@ -8,6 +8,7 @@
   <meta name="okbraincc-token" content="__OKBRAINCC_TOKEN__">
   <title>OkBrainCC — Control Center</title>
   <link rel="stylesheet" href="style.css">
+  <script src="observability.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -57,6 +58,10 @@
           <a href="#local-ai" class="nav-item" data-nav="local-ai">
             <span class="nav-name">Local AI</span>
             <i class="status-sq" data-nav-dot="local-ai" data-tone="muted"></i>
+          </a>
+          <a href="#observability" class="nav-item" data-nav="observability">
+            <span class="nav-name">Observability</span>
+            <i class="status-sq" data-nav-dot="observability" data-tone="muted"></i>
           </a>
         </nav>
 
@@ -551,6 +556,74 @@
             <summary>Runtime &amp; Download Diagnostics</summary>
             <pre class="console compact" id="ai-diag-logs"></pre>
           </details>
+        </section>
+
+        <!-- 8. Observability -->
+        <section class="panel" data-panel="observability" id="obs" hidden>
+          <div class="sec-head">
+            <div>
+              <div class="sec-sub">OKBrain · standalone Go</div>
+              <h2>Observability</h2>
+              <p id="obs-stamp">Read-only server and application history</p>
+            </div>
+            <div class="actions">
+              <span class="badge" id="obs-demo" data-tone="amber" hidden>Synthetic data</span>
+              <span class="badge" id="obs-badge" role="status"><i></i><span id="obs-state">Loading…</span></span>
+              <button class="btn" id="obs-refresh" type="button">Refresh</button>
+            </div>
+          </div>
+          <details class="card disclosure" id="obs-settings" hidden>
+            <summary>Snapshot connection</summary>
+            <form class="panel-body stack" id="obs-form" autocomplete="off">
+              <div class="field">
+                <label for="obs-host">SSH alias or hostname</label>
+                <input type="text" id="obs-host" maxlength="253" placeholder="brain-monitor" spellcheck="false" autocapitalize="none" aria-describedby="obs-help">
+                <small class="muted" id="obs-help">Use a trusted SSH profile with a verified host key and access as the OKBrain service user. Set user, port and identity in SSH config, not here.</small>
+              </div>
+              <label class="check-row"><input id="obs-enabled" type="checkbox"><span>Enable snapshot reads every 10 seconds while this section is visible</span></label>
+              <div class="actions"><button class="btn primary" id="obs-save" type="submit">Save settings</button><span id="obs-save-note" role="status"></span></div>
+            </form>
+          </details>
+          <div class="callout" id="obs-message" role="status" hidden></div>
+          <div class="split">
+            <div class="actions">
+              <label for="obs-range">Time range</label>
+              <select id="obs-range"><option value="5">5 min</option><option value="15" selected>15 min</option><option value="30">30 min</option><option value="60">1 hour</option></select>
+            </div>
+            <button class="btn" id="obs-copy" aria-describedby="obs-privacy" type="button">Copy diagnostics</button>
+          </div>
+          <details class="card disclosure">
+            <summary>Agent help · diagnostics preview</summary>
+            <div class="panel-body stack">
+              <p class="muted" id="obs-privacy">Copy and paste this summary into an agent chat. Includes latest metrics, peaks and event counts for the range. No hostname, credentials or log text. Nothing is sent automatically.</p>
+              <pre id="obs-preview"></pre>
+            </div>
+          </details>
+          <div id="obs-data" class="stack" hidden>
+            <div id="obs-history" class="stack">
+              <div class="actions obs-scrub">
+                <label for="obs-cursor">Inspect sample</label>
+                <input id="obs-cursor" type="range" min="0" max="0" value="0">
+                <output for="obs-cursor" id="obs-time"></output>
+                <button type="button" class="btn" id="obs-latest">Latest</button>
+              </div>
+              <div id="obs-plots" class="stack"></div>
+              <small class="muted">Times in UTC · Lines break on gaps · — means unavailable · Totals since process start</small>
+            </div>
+            <div class="card">
+              <div class="panel-head"><strong>Application logs</strong><span id="obs-count" role="status"></span></div>
+              <div class="panel-body stack">
+                <small class="muted">Recent operational events only, newest first. The snapshot retains a limited sample per severity, not a full request log.</small>
+                <div class="actions obs-filters">
+                  <select aria-label="Log severity" id="obs-level"><option value="">All levels</option><option value="error">Error</option><option value="warn">Warning</option><option value="info">Info</option></select>
+                  <select aria-label="Log source" id="obs-source"><option value="">All sources</option><option value="http">HTTP</option><option value="job">Workers</option><option value="server">Server</option></select>
+                  <input type="text" id="obs-query" aria-label="Filter logs by event, method, group or status" placeholder="Event, method, group or status…" autocomplete="off" spellcheck="false">
+                  <button class="btn" type="button" id="obs-reset">Reset</button>
+                </div>
+                <div class="obs-events" tabindex="0" role="region" aria-label="Operational events"><ol id="obs-log"></ol></div>
+              </div>
+            </div>
+          </div>
         </section>
       </main>
     </div>
