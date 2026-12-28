@@ -40,9 +40,12 @@ fi
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
 APP_BINARY="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
+# Never kill a running app or accidentally reuse a live instance for --mock.
+if /usr/bin/pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+  echo "$APP_NAME is already running. Quit it from the menu bar before rebuilding." >&2
+  exit 1
+fi
 "$ROOT_DIR/scripts/build.sh" "--$ENV"
-
-pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 
 open_app() {
   /usr/bin/open -n "$APP_BUNDLE"

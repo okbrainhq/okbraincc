@@ -3,11 +3,11 @@ import http.client
 import json
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.parse
 
 
@@ -38,7 +38,47 @@ def assert_eq(actual, expected, msg):
         raise AssertionError(f"{msg}: expected {expected!r}, got {actual!r}")
 
 
+def next_line(proc):
+    if not select.select([proc.stdout], [], [], 10)[0]:
+        raise RuntimeError("Timed out waiting for backend")
+    line = proc.stdout.readline()
+    if not line:
+        raise RuntimeError(f"Backend closed output (exit={proc.poll()})")
+    return line.decode("utf-8").strip()
+
+
+def verify_menu(binary, env_name):
+    # Act as the Swift parent. Start only the standalone Go child, with the
+    # bundle environment and in-memory stores, never NSApp or real services.
+    with tempfile.TemporaryDirectory(prefix="okbraincc-menu-test-") as home:
+        env = dict(os.environ, HOME=home, OKBRAINCC_PORT="0", OKBRAINCC_BACKUP_MOCK="1")
+        env.pop("OKBRAINCC_ENV", None)
+        env.pop("OKBRAINCC_LOCAL_AI_HOME", None)
+        with subprocess.Popen([binary, "--menu"], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, bufsize=0) as proc:
+            try:
+                name = "OkBrainCC Dev" if env_name == "dev" else "OkBrainCC"
+                assert_eq(json.loads(next_line(proc)), {"app": name}, "menu app title")
+                url = urllib.parse.urlparse(json.loads(next_line(proc))["url"])
+                assert_eq(url.hostname, "127.0.0.1", "menu backend host")
+                _, _, state = raw_request(url.port, "GET", "/api/state")
+                state = json.loads(state)
+                assert_eq(state["app"]["mockMode"], True, "menu mock isolation")
+                assert_eq(state["app"]["env"], env_name, "bundle environment")
+                assert_eq(state["okrun"]["autorunEnabled"], env_name == "prod", "autorun default")
+                proc.stdin.write(b'{"wake":true}\\n')
+                proc.stdin.close()
+                assert_eq(proc.wait(timeout=10), 0, "menu EOF shutdown")
+                assert_eq(os.listdir(home), [], "mock state is memory-only")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        print(f"{env_name} bundle mock backend: menu startup, defaults, wake and EOF shutdown passed.")
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--menu":
+        return verify_menu(sys.argv[2], sys.argv[3])
     if len(sys.argv) != 2:
         print(f"usage: {sys.argv[0]} <path-to-OkBrainCC-binary>", file=sys.stderr)
         sys.exit(2)
@@ -55,23 +95,11 @@ def main():
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
-            text=True,
+            bufsize=0,
         )
         try:
-            url_line = ""
-            deadline = time.time() + 10.0
-            while time.time() < deadline:
-                line = proc.stdout.readline()
-                if line.startswith("OKBRAINCC_URL="):
-                    url_line = line.strip()
-                    break
-                if proc.poll() is not None:
-                    err = proc.stderr.read()
-                    raise RuntimeError(f"Process exited early ({proc.returncode}): {err}")
-
-            if not url_line:
-                raise RuntimeError("Timed out waiting for OKBRAINCC_URL")
-
+            url_line = next_line(proc)
+            assert url_line.startswith("OKBRAINCC_URL="), "Missing backend URL"
             url = url_line.split("=", 1)[1]
             parsed = urllib.parse.urlparse(url)
             assert_eq(parsed.hostname, "127.0.0.1", "Bind host must be 127.0.0.1")
@@ -232,6 +260,18 @@ def main():
                 body={"target": "/etc"},
             )
             assert_eq(st, 400, "Arbitrary open-dir target rejected")
+
+            for target in ["backup-sandbox", "backup-prodbox", "okproxy-logs", "okproxy-install", "switch-install", "switch-logs"]:
+                st, _, _ = raw_request(port, "POST", "/api/system/open-dir", auth, {"target": target})
+                assert_eq(st, 200, "known directory target")
+            st, _, payload = raw_request(port, "POST", "/api/system/pick-path", auth, {"kind": "file"})
+            assert_eq((st, json.loads(payload)), (200, {"cancelled": True, "path": None}), "mock native panel")
+            for prefix, key, settings in [("switch", "localSwitch", {"host": "fixture.test"}),
+                                          ("okproxy", "okproxy", {"multipathEnabled": False})]:
+                st, _, payload = raw_request(port, "POST", f"/api/{prefix}/settings", auth, settings)
+                assert_eq(st, 200, prefix + " settings")
+                for field, value in settings.items():
+                    assert_eq(json.loads(payload)[key]["settings"][field], value, prefix + " state")
 
             # 6. Graceful SIGTERM exit
             proc.send_signal(signal.SIGTERM)

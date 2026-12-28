@@ -233,7 +233,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="okbraincc-local-ai-test-") as folder, socket.socket() as proxy_blocker:
         proxy_blocker.bind((HOST, 0))  # Reserve an unused loopback port without listening.
         proxy = f"http://{HOST}:{proxy_blocker.getsockname()[1]}"
-        env = dict(os.environ, OKBRAINCC_ENV="dev", OKBRAINCC_LOCAL_AI_HOME=folder,
+        env = dict(os.environ, HOME=folder, OKBRAINCC_ENV="dev", OKBRAINCC_LOCAL_AI_HOME=folder,
                    HTTP_PROXY=proxy, HTTPS_PROXY=proxy, ALL_PROXY=proxy, NO_PROXY="",
                    http_proxy=proxy, https_proxy=proxy, all_proxy=proxy, no_proxy="")
         port = available_port()
