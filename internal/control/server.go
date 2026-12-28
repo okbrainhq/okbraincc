@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"okbraincc/internal/config"
+	"okbraincc/internal/observability"
 )
 
 type Service interface {
@@ -49,6 +50,7 @@ type Server struct {
 	address, token string
 	menu           *Menu
 	okrun          *launcher
+	observability  http.Handler
 	// Drain calls which entered a store before closing it. Don't hold the
 	// lock while waiting for request bodies or a user at a native panel.
 	gate     sync.RWMutex
@@ -61,7 +63,7 @@ func New(c config.Config, services Services, assets fs.FS, port int, menu *Menu)
 		panic(err)
 	}
 	return &Server{Services: services, cfg: c, assets: assets, menu: menu, port: port,
-		address: "127.0.0.1:" + strconv.Itoa(port), token: hex.EncodeToString(token[:]), okrun: newLauncher(c)}
+		address: "127.0.0.1:" + strconv.Itoa(port), token: hex.EncodeToString(token[:]), okrun: newLauncher(c), observability: observability.New(c)}
 }
 
 func (s *Server) URL() string { return "http://" + s.address + "/" }
@@ -196,6 +198,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.okrun.start(w, r.Context())
 	case path == "/api/system/open-dir" && r.Method == "POST":
 		s.openDir(w, r.Context(), obj)
+	case strings.HasPrefix(path, "/api/observability/"):
+		s.observability.ServeHTTP(w, r)
 	case strings.HasPrefix(path, "/api/backups/"):
 		s.Backup.ServeHTTP(w, r)
 	case strings.HasPrefix(path, "/api/db-maintenance/"):
@@ -246,7 +250,8 @@ func (s *Server) authorize(r *http.Request) error {
 
 var assets = map[string]string{
 	"index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8",
-	"app.js": "application/javascript; charset=utf-8", "assets/jetbrains-mono.woff2": "font/woff2",
+	"observability.js": "application/javascript; charset=utf-8",
+	"app.js":           "application/javascript; charset=utf-8", "assets/jetbrains-mono.woff2": "font/woff2",
 	"assets/jetbrains-mono-OFL.txt": "text/plain; charset=utf-8",
 }
 

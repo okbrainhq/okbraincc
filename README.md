@@ -24,6 +24,28 @@ go build -o .build/okbrainccd .
 
 Open the printed `OKBRAINCC_URL` and stop with Ctrl-C. `--port=0` also requests an ephemeral port. The menu app supports `--open-ui` and `--print-url`. `--mock-backups` (or `OKBRAINCC_BACKUP_MOCK=1`) uses in-memory preferences, no scheduled remote actions, client installations, VM launch or native path selection. Without mock mode the configured services and schedulers are live, even if you never open the UI.
 
+## Observability
+
+Open **Observability** in the menu bar (⌘B) or Control Center (`#observability`). Reads are **off by default**. In `--mock-backups` mode, enable and save the prefilled `demo` alias for a synthetic hour in memory; no SSH or real preferences are used.
+
+1. The server must run standalone Go on Linux (`OKBRAIN_FRONT=go`, `OKBRAIN_ROOT=/var/www/brain`, collector enabled). It publishes `/var/www/brain/.okbrain-observability/snapshot.json` every 10 seconds. Use the same Unix account as the service. Leave the private directory/file at `0700`/`0600`; never serve, sync or back them up. Node and hybrid modes do not produce this file.
+2. Configure a **trusted direct** OpenSSH profile on the Mac with non-interactive key access. Verify its host key independently and provision known_hosts first. For example, in `~/.ssh/config` (replace the placeholders):
+
+   ```sshconfig
+   Host brain-monitor
+       HostName brain.example.org
+       User service-user
+       IdentityFile ~/.ssh/brain-monitor
+       IdentitiesOnly yes
+   ```
+
+   Use a simple alias or hostname (letters, digits, underscores, hyphens and dots), not `user@host`, a URL, password or command. Put custom ports and IPv6 destinations in the profile. Only use trusted local SSH configuration; avoid hooks, jumps and forwarding. For least privilege, restrict a dedicated key on the server to the exact command `/usr/bin/head -c 524289 -- /var/www/brain/.okbrain-observability/snapshot.json` with forwarding and PTY disabled.
+3. Under **Snapshot connection**, enter the alias, check **Enable snapshot reads** and **Save settings**. Uncheck and save to opt out; also clear the field to forget the alias. The `observability.ssh.v1` preference is separate from maintenance and backups. Only a visible Observability panel requests snapshots, on entry, manual refresh and about every 10 seconds. `/api/state` never fetches or returns them. No remote changes, HTTP diagnostics endpoint or background CC collector.
+
+The loopback API reads settings with `GET ./api/observability/settings`. Token-protected POSTs save `{host, enabled}` to that path or read `./api/observability/snapshot` with the returned `{revision}`. No per-read destination or path overrides. Reads use batch mode, strict host keys, no forwarding, a 7-second deadline and a 512 KiB limit (one extra byte detects overflow). CC discards stderr and rejects invalid schemas. If **Offline**, check the profile, host key and file access. If **Stale**, check clock skew, collector activity and `okbrain.observability private_directory_unavailable`. Turning off the producer (`OKBRAIN_OBSERVABILITY=0` at next server start) can leave an old file behind.
+
+History is the last 5–60 minutes ending at snapshot time, at most 360 measurements since restart. Use **Inspect sample** or the arrow keys for exact UTC readings. Missing data is unknown, not zero. Host CPU is aggregate and network may count virtual interfaces twice. App CPU can exceed 100%; network is bytes/s on accepted HTTP sockets only, not outgoing provider calls. Disk is the checkout filesystem. Jobs are independent counts (claimed, queued, profiles scheduled, active runs and pending wakes), not payloads. Application logs show up to 100 structured events, not exhaustive logs. **Copy diagnostics** copies only the preview (latest/peak measurements, time, state and aggregate counts), independent of log filters and pinned sample. Review before sharing; nothing goes to an agent automatically.
+
 ## OKProxy Client
 
 The **OKProxy Client** section can clone/update OKProxy, manage Node.js, and run the local client.

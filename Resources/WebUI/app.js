@@ -9,7 +9,8 @@
     "backup-prodbox",
     "backup-sandbox",
     "db-maintenance",
-    "local-ai"
+    "local-ai",
+    "observability"
   ];
   const SECTION_TITLES = {
     "start-okrun": "Start OKRun",
@@ -18,7 +19,8 @@
     "backup-prodbox": "Backup: Prodbox",
     "backup-sandbox": "Backup: Sandbox",
     "db-maintenance": "DB Maintenance",
-    "local-ai": "Local AI"
+    "local-ai": "Local AI",
+    "observability": "Observability"
   };
 
   let state = null;
@@ -70,7 +72,7 @@
     toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
   }
 
-  async function api(method, path, body) {
+  async function api(method, path, body, signal) {
     const headers = {};
     if (method !== "GET" && method !== "HEAD") {
       headers["X-OkBrainCC-Token"] = CSRF_TOKEN;
@@ -80,7 +82,7 @@
       headers["Content-Type"] = "application/json";
       payload = JSON.stringify(body);
     }
-    const res = await fetch(path, { method, headers, body: payload, credentials: "same-origin" });
+    const res = await fetch(path, { method, headers, body: payload, signal, credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data.error || `Request failed (${res.status})`);
@@ -193,6 +195,8 @@
     $("sheet-foot").innerHTML = "";
   }
 
+  const observability = createObservability({ api, copyText, setBadge, esc, showToast });
+
   // MARK: - Navigation
 
   function sectionFromHash() {
@@ -216,6 +220,8 @@
     }
 
     $("page-title").textContent = SECTION_TITLES[section] || "Control Center";
+
+    observability.select(section === "observability");
 
     if (section === "local-ai" && state && !localAICheckedOnVisit && !state.localAI.runtimeReady && !state.localAI.busy) {
       localAICheckedOnVisit = true;
@@ -1218,7 +1224,10 @@
       });
     }
 
-    $("global-refresh").addEventListener("click", () => refreshState(true));
+    $("global-refresh").addEventListener("click", () => {
+      refreshState(true);
+      if (activeSection === "observability") observability.refresh();
+    });
 
     // Close modal sheet
     document.addEventListener("click", (e) => {

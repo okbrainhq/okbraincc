@@ -53,7 +53,7 @@ verify_bundle() {
     cmp "$deploy_backup_agent_dir/$script" "$backup_agent_dir/$script"
   done
   cmp "$ROOT_DIR/scripts/deploy/LocalAI/local_ai.py" "$app_bundle/Contents/Resources/LocalAI/local_ai.py"
-  for asset in index.html style.css app.js assets/jetbrains-mono.woff2; do
+  for asset in index.html style.css app.js observability.js assets/jetbrains-mono.woff2; do
     cmp "$ROOT_DIR/Resources/WebUI/$asset" "$app_bundle/Contents/Resources/WebUI/$asset"
   done
   /usr/bin/plutil -lint "$info_plist" >/dev/null
